@@ -1,0 +1,2196 @@
+"use client";
+
+import dynamic from "next/dynamic";
+import Image from "next/image";
+import { Chess, type Square } from "chess.js";
+import type { PieceDropHandlerArgs, SquareHandlerArgs } from "react-chessboard";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+
+const Chessboard = dynamic(
+  () =>
+    import("react-chessboard").then(
+      (module) => module.Chessboard
+    ),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex aspect-square items-center justify-center rounded-xl bg-slate-900 text-slate-400">
+        Schachbrett wird geladen ...
+      </div>
+    ),
+  }
+);
+
+const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+
+const START_FEN =
+  "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+type Game = {
+  id: number;
+  white: string;
+  black: string;
+  result: string;
+  event: string | null;
+  game_date: string | null;
+  eco: string | null;
+  opening: string | null;
+  status: string;
+  progress_plies: number;
+  total_plies: number;
+  analysis_error: string | null;
+  created_at: string;
+  source?: string | null;
+  source_username?: string | null;
+};
+
+type TacticalFinding = {
+  id: number;
+  motif: string;
+  reply_move_san: string;
+  attacker_square: string | null;
+  target_squares: string[];
+  confidence: string;
+  description: string;
+};
+
+type Move = {
+  id: number;
+  ply: number;
+  move_number: number;
+  color: string;
+  san: string;
+  uci: string;
+  fen_before: string;
+  fen_after: string;
+  best_move_san: string | null;
+  best_move_uci: string | null;
+  evaluation_before_cp: number | null;
+  evaluation_after_cp: number | null;
+  evaluation_loss_cp: number;
+  mate_before_white: number | null;
+  mate_after_white: number | null;
+  classification: string;
+  depth: number | null;
+  nodes: number | null;
+  pv_san: string | null;
+  tactical_findings: TacticalFinding[];
+};
+
+type GameDetail = Game & {
+  move_count: number;
+  moves: Move[];
+};
+
+type PositionAnalysisLine = {
+  rank: number;
+  evaluation_cp_white: number | null;
+  mate_white: number | null;
+  best_move_san: string | null;
+  best_move_uci: string | null;
+  pv_san: string | null;
+  depth: number | null;
+  nodes: number | null;
+};
+
+type PositionAnalysis = {
+  fen: string;
+  evaluation_cp_white: number | null;
+  mate_white: number | null;
+  best_move_san: string | null;
+  best_move_uci: string | null;
+  pv_san: string | null;
+  depth: number | null;
+  nodes: number | null;
+  lines: PositionAnalysisLine[];
+};
+
+function formatMateWhite(mateWhite: number | null) {
+  if (mateWhite === null) return "Nicht verfügbar";
+  if (mateWhite > 0) return `M${mateWhite}`;
+  if (mateWhite < 0) return `-M${Math.abs(mateWhite)}`;
+  return "M0";
+}
+
+function formatEvaluation(
+  cp: number | null,
+  mateWhite: number | null
+) {
+  if (mateWhite !== null) {
+    return formatMateWhite(mateWhite);
+  }
+
+  if (cp === null) {
+    return "Nicht verfügbar";
+  }
+
+  const pawns = cp / 100;
+  return `${pawns > 0 ? "+" : ""}${pawns.toFixed(2)}`;
+}
+
+function statusLabel(status: string) {
+  switch (status) {
+    case "queued":
+      return "In Warteschlange";
+    case "running":
+      return "Wird analysiert";
+    case "completed":
+      return "Abgeschlossen";
+    case "failed":
+      return "Fehlgeschlagen";
+    default:
+      return status;
+  }
+}
+
+function statusColor(status: string) {
+  if (status === "completed") return "text-emerald-400";
+  if (status === "failed") return "text-red-400";
+  if (status === "running") return "text-blue-400";
+  return "text-amber-400";
+}
+
+function classificationLabel(value: string) {
+  const labels: Record<string, string> = {
+    best: "Bester Zug",
+    good: "Guter Zug",
+    inaccuracy: "Ungenauigkeit",
+    mistake: "Fehler",
+    blunder: "Patzer",
+    missed_mate: "Matt verpasst",
+    unclassified: "Noch nicht bewertet",
+  };
+
+  return labels[value] ?? value;
+}
+
+type AnalysisMoveContext = {
+  uci: string;
+  mover: "w" | "b";
+  evaluationBeforeCp: number | null;
+  mateBeforeWhite: number | null;
+  bestMoveUci: string | null;
+};
+
+function classifyLocalAnalysisMove(
+  context: AnalysisMoveContext | null,
+  after: PositionAnalysis
+): string | null {
+  if (!context) return null;
+
+  if (context.bestMoveUci && context.uci === context.bestMoveUci) {
+    return "best";
+  }
+
+  const beforeMateForMover =
+    context.mateBeforeWhite === null
+      ? null
+      : context.mateBeforeWhite * (context.mover === "w" ? 1 : -1);
+
+  const afterMateForMover =
+    after.mate_white === null
+      ? null
+      : after.mate_white * (context.mover === "w" ? 1 : -1);
+
+  if (
+    beforeMateForMover !== null &&
+    beforeMateForMover > 0 &&
+    (
+      afterMateForMover === null ||
+      afterMateForMover <= 0 ||
+      afterMateForMover > beforeMateForMover
+    )
+  ) {
+    return "missed_mate";
+  }
+
+  if (
+    context.evaluationBeforeCp === null ||
+    after.evaluation_cp_white === null
+  ) {
+    return "unclassified";
+  }
+
+  const sign = context.mover === "w" ? 1 : -1;
+  const lossCp =
+    (context.evaluationBeforeCp - after.evaluation_cp_white) * sign;
+
+  if (lossCp <= 10) return "good";
+  if (lossCp <= 50) return "inaccuracy";
+  if (lossCp <= 100) return "mistake";
+  return "blunder";
+}
+
+function evaluationWhitePercent(
+  cp: number | null,
+  mateWhite: number | null
+) {
+  if (mateWhite !== null) {
+    if (mateWhite > 0) return 94;
+    if (mateWhite < 0) return 6;
+    return 50;
+  }
+
+  if (cp === null) return 50;
+
+  const bounded = Math.max(-1200, Math.min(1200, cp));
+  const percentage = 100 / (1 + Math.exp(-bounded / 250));
+
+  return Math.max(6, Math.min(94, percentage));
+}
+
+
+function EvaluationChart({
+  moves,
+  selectedPly,
+  userColor,
+}: {
+  moves: Move[];
+  selectedPly: number;
+  userColor: "white" | "black";
+}) {
+  const maxIndex = Math.max(1, moves.length);
+
+  const samples: {
+    index: number;
+    ownPercent: number;
+    classification: string;
+  }[] = [];
+
+  if (moves.length > 0) {
+    const initial = moves[0];
+
+    if (
+      initial.evaluation_before_cp !== null ||
+      initial.mate_before_white !== null
+    ) {
+      const whitePercent = evaluationWhitePercent(
+        initial.evaluation_before_cp,
+        initial.mate_before_white
+      );
+
+      samples.push({
+        index: 0,
+        ownPercent:
+          userColor === "white" ? whitePercent : 100 - whitePercent,
+        classification: "start",
+      });
+    }
+  }
+
+  moves.forEach((move, index) => {
+    if (
+      move.evaluation_after_cp === null &&
+      move.mate_after_white === null
+    ) {
+      return;
+    }
+
+    const whitePercent = evaluationWhitePercent(
+      move.evaluation_after_cp,
+      move.mate_after_white
+    );
+
+    samples.push({
+      index: index + 1,
+      ownPercent:
+        userColor === "white" ? whitePercent : 100 - whitePercent,
+      classification: move.classification,
+    });
+  });
+
+  const plotted = samples.map((sample) => ({
+    ...sample,
+    x: 12 + (sample.index / maxIndex) * 696,
+    y: 12 + ((100 - sample.ownPercent) / 100) * 136,
+  }));
+
+  const linePoints = plotted
+    .map((point) => `${point.x},${point.y}`)
+    .join(" ");
+
+  const areaPoints = plotted.length > 1
+    ? `${linePoints} 708,148 12,148`
+    : "";
+
+  const currentPoint = plotted.find(
+    (point) => point.index === selectedPly
+  );
+
+  // Die gegnerische Farbe ist der Hintergrund.
+  // Die eigene Farbe füllt ausschließlich die Fläche unter der Linie.
+  const ownFill =
+    userColor === "white" ? "#f8fafc" : "#262626";
+
+  const opponentFill =
+    userColor === "white" ? "#262626" : "#f8fafc";
+
+  const ownText =
+    userColor === "white" ? "#334155" : "#f8fafc";
+
+  const opponentText =
+    userColor === "white" ? "#f8fafc" : "#334155";
+
+  const dotColors: Record<string, string> = {
+    brilliant: "#22c55e",
+    great: "#38bdf8",
+    best: "#34d399",
+    excellent: "#2dd4bf",
+    good: "#60a5fa",
+    inaccuracy: "#facc15",
+    mistake: "#fb923c",
+    blunder: "#ef4444",
+    missed_mate: "#c084fc",
+    forced_loss: "#ef4444",
+    unclassified: "#94a3b8",
+    start: "#d97706",
+  };
+
+  return (
+    <div className="min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold text-slate-200">
+          Bewertungsverlauf
+        </h3>
+        <span className="text-[10px] text-slate-500">
+          Eigene Farbe: {userColor === "white" ? "Weiß" : "Schwarz"}
+        </span>
+      </div>
+
+      {plotted.length === 0 ? (
+        <p className="mt-3 text-xs text-slate-500">
+          Noch keine Engine-Bewertungen vorhanden.
+        </p>
+      ) : (
+        <>
+          <svg
+            viewBox="0 0 720 160"
+            preserveAspectRatio="none"
+            role="img"
+            aria-label="Bewertungsverlauf: eigene Farbe unterhalb, Gegnerfarbe oberhalb der Bewertungsgrenze"
+            className="mt-2 h-32 w-full"
+          >
+            {/* Gegnerische Fläche oberhalb der Kurve */}
+            <rect
+              x="12"
+              y="12"
+              width="696"
+              height="136"
+              fill={opponentFill}
+            />
+
+            {/* Eigene Fläche unterhalb der Kurve */}
+            {plotted.length > 1 && (
+              <polygon
+                points={areaPoints}
+                fill={ownFill}
+              />
+            )}
+
+            <text
+              x="20"
+              y="27"
+              fill={opponentText}
+              fontSize="10"
+              fontWeight="bold"
+            >
+              GEGNER
+            </text>
+
+            <text
+              x="20"
+              y="139"
+              fill={ownText}
+              fontSize="10"
+              fontWeight="bold"
+            >
+              ICH
+            </text>
+
+            {/* Gezackte Bewertungsgrenze */}
+            {plotted.length > 1 && (
+              <polyline
+                points={linePoints}
+                fill="none"
+                stroke="#d97706"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            )}
+
+            {/* Einzelne bewertete Züge */}
+            {plotted.map((point) => (
+              <circle
+                key={point.index}
+                cx={point.x}
+                cy={point.y}
+                r="2.8"
+                fill={dotColors[point.classification] ?? "#d97706"}
+              />
+            ))}
+
+            {/* Aktuell ausgewählter Halbzug */}
+            {currentPoint && (
+              <>
+                <line
+                  x1={currentPoint.x}
+                  y1="12"
+                  x2={currentPoint.x}
+                  y2="148"
+                  stroke="#06b6d4"
+                  strokeWidth="1.5"
+                  strokeDasharray="4 4"
+                />
+                <circle
+                  cx={currentPoint.x}
+                  cy={currentPoint.y}
+                  r="5"
+                  fill="#06b6d4"
+                  stroke={opponentFill}
+                  strokeWidth="2"
+                />
+              </>
+            )}
+          </svg>
+
+          <div className="mt-1 flex justify-between text-[10px] text-slate-500">
+            <span>Partiebeginn</span>
+            <span>{moves.length} Halbzüge</span>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+const MOVE_ICON_FILES: Record<string, string> = {
+  book: "book",
+  brilliant: "brilliant",
+  great: "great",
+  best: "best",
+  excellent: "excellent",
+  good: "good",
+  inaccuracy: "inaccuracy",
+  mistake: "mistake",
+  blunder: "blunder",
+  missed_mate: "miss",
+  forced_loss: "miss",
+};
+
+function moveIconFile(classification: string | null): string | null {
+  if (!classification) return null;
+  return MOVE_ICON_FILES[classification] ?? null;
+}
+
+export default function Home() {
+  const [games, setGames] = useState<Game[]>([]);
+  const [selectedGameId, setSelectedGameId] = useState<number | null>(null);
+  const [selectedGame, setSelectedGame] = useState<GameDetail | null>(null);
+  const [selectedPly, setSelectedPly] = useState(0);
+  const [showGameOverview, setShowGameOverview] = useState(false);
+  const [manualPlayerColor, setManualPlayerColor] =
+    useState<"white" | "black">("white");
+
+  // Diese Stellung gehört ausschließlich zum freien Analysebrett.
+  const [analysisFen, setAnalysisFen] = useState<string | null>(null);
+  const [analysisLastMoveTo, setAnalysisLastMoveTo] = useState<string | null>(null);
+  const [analysisLastMoveContext, setAnalysisLastMoveContext] =
+    useState<AnalysisMoveContext | null>(null);
+  const [analysisLastMoveClassification, setAnalysisLastMoveClassification] =
+    useState<string | null>(null);
+  const [positionAnalysis, setPositionAnalysis] = useState<PositionAnalysis | null>(null);
+  const [positionAnalyzing, setPositionAnalyzing] = useState(false);
+  const [positionAnalysisError, setPositionAnalysisError] = useState("");
+
+  const [analysisLimitMode, setAnalysisLimitMode] =
+    useState<"time" | "depth" | "nodes">("time");
+  const [analysisSeconds, setAnalysisSeconds] = useState(0.8);
+  const [analysisDepth, setAnalysisDepth] = useState(24);
+  const [analysisNodes, setAnalysisNodes] = useState(1000000);
+  const [analysisMultiPv, setAnalysisMultiPv] = useState(3);
+
+  const [selectedSquare, setSelectedSquare] = useState<string | null>(null);
+  const [legalTargets, setLegalTargets] = useState<string[]>([]);
+
+  const [loading, setLoading] = useState(true);
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+
+  const [chessComUsername, setChessComUsername] = useState(() => {
+    if (typeof window === "undefined") return "";
+    try {
+      return window.localStorage.getItem("auditchess.chesscom.username") ?? "";
+    } catch {
+      return "";
+    }
+  });
+  const [chessComCount, setChessComCount] = useState(25);
+  const [chessComPlayers, setChessComPlayers] = useState<string[]>([]);
+  const [chessComCanRefresh, setChessComCanRefresh] = useState(false);
+  const [chessComBusy, setChessComBusy] = useState<"import" | "refresh" | null>(null);
+
+  const fileInput = useRef<HTMLInputElement>(null);
+  const analysisSequence = useRef(0);
+  const moveListRef = useRef<HTMLDivElement>(null);
+
+  const resetBoardAnalysis = useCallback(() => {
+    setAnalysisFen(null);
+    setAnalysisLastMoveTo(null);
+    setAnalysisLastMoveContext(null);
+    setAnalysisLastMoveClassification(null);
+    setPositionAnalysis(null);
+    setPositionAnalysisError("");
+    setSelectedSquare(null);
+    setLegalTargets([]);
+  }, []);
+
+  const goToPly = useCallback(
+    (nextPly: number | ((currentPly: number) => number)) => {
+      resetBoardAnalysis();
+      setSelectedPly(nextPly);
+    },
+    [resetBoardAnalysis]
+  );
+
+  const refreshGames = useCallback(async () => {
+    const response = await fetch(`${API}/api/games`, {
+      cache: "no-store",
+    });
+
+    if (!response.ok) {
+      throw new Error("Partien konnten nicht geladen werden.");
+    }
+
+    const data: Game[] = await response.json();
+    setGames(data);
+
+    return data;
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+
+    async function initialLoad() {
+      try {
+        await refreshGames();
+      } catch (err) {
+        if (active) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Verbindung zum Backend fehlgeschlagen."
+          );
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    void initialLoad();
+
+    return () => {
+      active = false;
+    };
+  }, [refreshGames]);
+
+  // Ausgewählte Partie laden und laufende Analyse überwachen.
+  useEffect(() => {
+    if (selectedGameId === null) {
+      return;
+    }
+
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    async function loadSelectedGame() {
+      try {
+        const response = await fetch(
+          `${API}/api/games/${selectedGameId}`,
+          { cache: "no-store" }
+        );
+
+        if (!response.ok) {
+          throw new Error("Partie konnte nicht geladen werden.");
+        }
+
+        const data: GameDetail = await response.json();
+
+        if (!active) return;
+
+        setSelectedGame(data);
+
+        await refreshGames();
+
+        if (
+          active &&
+          (data.status === "queued" || data.status === "running")
+        ) {
+          timer = setTimeout(loadSelectedGame, 1500);
+        }
+      } catch (err) {
+        if (active) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Fehler beim Laden der Analyse."
+          );
+        }
+      }
+    }
+
+    void loadSelectedGame();
+
+    return () => {
+      active = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, [selectedGameId, refreshGames]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    async function loadChessComPlayers() {
+      try {
+        const response = await fetch(`${API}/api/chesscom/players`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+
+        if (!response.ok) return;
+
+        const data = await response.json();
+        setChessComPlayers(
+          Array.isArray(data.players) ? data.players : []
+        );
+      } catch {
+        // Vorschläge sind optional; der Import bleibt verfügbar.
+      }
+    }
+
+    void loadChessComPlayers();
+
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    const username = chessComUsername.trim();
+
+    if (!username) return;
+
+    const controller = new AbortController();
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await fetch(
+          `${API}/api/chesscom/status/${encodeURIComponent(username)}`,
+          {
+            cache: "no-store",
+            signal: controller.signal,
+          }
+        );
+
+        if (!response.ok) {
+          setChessComCanRefresh(false);
+          return;
+        }
+
+        const data = await response.json();
+        setChessComCanRefresh(data.initialized === true);
+      } catch {
+        if (!controller.signal.aborted) {
+          setChessComCanRefresh(false);
+        }
+      }
+    }, 350);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [chessComUsername]);
+
+  async function handleUpload(
+    event: React.FormEvent<HTMLFormElement>
+  ) {
+    event.preventDefault();
+
+    setError("");
+    setSuccess("");
+
+    const file = fileInput.current?.files?.[0];
+
+    if (!file) {
+      setError("Bitte wähle eine PGN-Datei aus.");
+      return;
+    }
+
+    if (!file.name.toLowerCase().endsWith(".pgn")) {
+      setError("Nur PGN-Dateien sind erlaubt.");
+      return;
+    }
+
+    setUploading(true);
+
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+
+      const response = await fetch(`${API}/api/games/import`, {
+        method: "POST",
+        body: formData,
+      });
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          result.detail || "Der Import ist fehlgeschlagen."
+        );
+      }
+
+      setSuccess(
+        `Partie #${result.id} wurde importiert. Analyse gestartet.`
+      );
+
+      goToPly(0);
+      setSelectedGame(null);
+      setShowGameOverview(true);
+      setSelectedGameId(result.id);
+
+      if (fileInput.current) {
+        fileInput.current.value = "";
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Import fehlgeschlagen."
+      );
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function handleChessComSync(mode: "import" | "refresh") {
+    const username = chessComUsername.trim();
+
+    setError("");
+    setSuccess("");
+
+    if (!username) {
+      setError("Bitte gib einen Chess.com-Benutzernamen ein.");
+      return;
+    }
+
+    try {
+      window.localStorage.setItem(
+        "auditchess.chesscom.username",
+        username
+      );
+    } catch {
+      // Der Import funktioniert auch dann, wenn lokaler Speicher gesperrt ist.
+    }
+
+    setChessComBusy(mode);
+
+    try {
+      const response = await fetch(`${API}/api/chesscom/${mode}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          username,
+          count: chessComCount,
+        }),
+      });
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        const detail =
+          typeof result.detail === "string"
+            ? result.detail
+            : result.detail?.message;
+
+        throw new Error(
+          detail || "Der Chess.com-Import ist fehlgeschlagen."
+        );
+      }
+
+      await refreshGames();
+
+      if (Array.isArray(result.games) && result.games.length > 0) {
+        goToPly(0);
+        setSelectedGameId(result.games[0].id);
+      }
+
+      setChessComCanRefresh(true);
+      setSuccess(result.message || "Chess.com-Import abgeschlossen.");
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Chess.com-Import fehlgeschlagen."
+      );
+    } finally {
+      setChessComBusy(null);
+    }
+  }
+
+  function selectGame(id: number) {
+    setError("");
+    setSuccess("");
+    goToPly(0);
+
+    if (selectedGameId !== id) {
+      setSelectedGame(null);
+    }
+
+    setShowGameOverview(true);
+    setSelectedGameId(id);
+  }
+
+  const moves = selectedGame?.moves ?? [];
+
+  const sourceUsername = (
+    selectedGame?.source_username ?? chessComUsername
+  ).trim().toLocaleLowerCase();
+
+  const whitePlayer = (selectedGame?.white ?? "")
+    .trim()
+    .toLocaleLowerCase();
+
+  const blackPlayer = (selectedGame?.black ?? "")
+    .trim()
+    .toLocaleLowerCase();
+
+  const detectedUserColor: "white" | "black" | null =
+    sourceUsername && sourceUsername === whitePlayer
+      ? "white"
+      : sourceUsername && sourceUsername === blackPlayer
+        ? "black"
+        : null;
+
+  const userColor = detectedUserColor ?? manualPlayerColor;
+
+  const gameClassificationCounts = moves.reduce<Record<string, number>>(
+    (counts, move) => {
+      const category = move.classification || "unclassified";
+      counts[category] = (counts[category] ?? 0) + 1;
+      return counts;
+    },
+    {}
+  );
+
+  const classifiedGameMoves = moves.filter(
+    (move) => move.classification !== "unclassified"
+  ).length;
+
+  // Derselbe Best/Good-Anteil wie in der Spielerübersicht.
+  const accurateGameMoves =
+    (gameClassificationCounts.best ?? 0) +
+    (gameClassificationCounts.good ?? 0);
+
+  const gameAccuracy =
+    classifiedGameMoves > 0
+      ? (accurateGameMoves / classifiedGameMoves) * 100
+      : null;
+
+  const selectedMove = selectedPly > 0
+    ? moves[selectedPly - 1]
+    : null;
+
+  const tacticalMove = selectedMove ?? moves[0] ?? null;
+
+  // Der nächste noch nicht abgespielte Halbzug.
+  const nextMove = moves[selectedPly] ?? null;
+
+  const nextMoveEvalDelta =
+    nextMove &&
+    nextMove.evaluation_before_cp !== null &&
+    nextMove.evaluation_after_cp !== null
+      ? (
+          (nextMove.evaluation_after_cp - nextMove.evaluation_before_cp) *
+          (nextMove.color === "white" ? 1 : -1)
+        ) / 100
+      : null;
+
+  const nextMoveEvalText = nextMove
+    ? nextMoveEvalDelta !== null
+      ? `${nextMoveEvalDelta > 0 ? "+" : ""}${nextMoveEvalDelta.toFixed(2)} Bauern`
+      : `${formatEvaluation(nextMove.evaluation_before_cp, nextMove.mate_before_white)} → ${formatEvaluation(nextMove.evaluation_after_cp, nextMove.mate_after_white)}`
+    : null;
+
+  const currentFen =
+    selectedPly === 0
+      ? (moves[0]?.fen_before ?? START_FEN)
+      : (moves[selectedPly - 1]?.fen_after ?? START_FEN);
+
+  // Das freie Analysebrett überlagert die Partie nur lokal.
+  const boardFen = analysisFen ?? currentFen;
+
+  const lastMoveMarkerSquare =
+    analysisFen !== null
+      ? analysisLastMoveTo
+      : (selectedMove?.uci ? selectedMove.uci.slice(2, 4) : null);
+
+  const lastMoveMarkerLabel =
+    analysisFen !== null
+      ? (analysisLastMoveTo ? analysisLastMoveClassification : null)
+      : (selectedMove?.classification ?? null);
+
+  const executeAnalysisMove = (
+    sourceSquare: string,
+    targetSquare: string
+  ): boolean => {
+    try {
+      const chess = new Chess(boardFen);
+
+      const nextGameMove = selectedGame?.moves?.[selectedPly] ?? null;
+      const previousGameMove = selectedGame?.moves?.[selectedPly - 1] ?? null;
+      const firstGameMove = selectedGame?.moves?.[0] ?? null;
+
+      const evaluationBeforeCp =
+        positionAnalysis?.evaluation_cp_white ??
+        (
+          analysisFen === null
+            ? (
+                nextGameMove?.evaluation_before_cp ??
+                previousGameMove?.evaluation_after_cp ??
+                firstGameMove?.evaluation_before_cp ??
+                null
+              )
+            : null
+        );
+
+      const mateBeforeWhite =
+        positionAnalysis?.mate_white ??
+        (
+          analysisFen === null
+            ? (
+                nextGameMove?.mate_before_white ??
+                previousGameMove?.mate_after_white ??
+                firstGameMove?.mate_before_white ??
+                null
+              )
+            : null
+        );
+
+      const bestMoveUci =
+        positionAnalysis?.best_move_uci ??
+        nextGameMove?.best_move_uci ??
+        null;
+
+      const playedMove = chess.move({
+        from: sourceSquare,
+        to: targetSquare,
+        promotion: "q",
+      });
+
+      if (!playedMove) return false;
+
+      const uci =
+        playedMove.from +
+        playedMove.to +
+        (playedMove.promotion ?? "");
+
+      setAnalysisLastMoveContext({
+        uci,
+        mover: playedMove.color,
+        evaluationBeforeCp,
+        mateBeforeWhite,
+        bestMoveUci,
+      });
+
+      setAnalysisLastMoveClassification("unclassified");
+      setAnalysisFen(chess.fen());
+      setAnalysisLastMoveTo(targetSquare);
+      setPositionAnalysis(null);
+      setPositionAnalysisError("");
+      setSelectedSquare(null);
+      setLegalTargets([]);
+
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const handlePieceDrop = (
+    { sourceSquare, targetSquare }: PieceDropHandlerArgs
+  ): boolean => {
+    if (!targetSquare) return false;
+    return executeAnalysisMove(sourceSquare, targetSquare);
+  };
+
+  const handleSquareClick = ({ square }: SquareHandlerArgs) => {
+    const chess = new Chess(boardFen);
+
+    if (selectedSquare === square) {
+      setSelectedSquare(null);
+      setLegalTargets([]);
+      return;
+    }
+
+    if (selectedSquare !== null) {
+      const selectedMoves = chess.moves({
+        square: selectedSquare as Square,
+        verbose: true,
+      });
+
+      const chosenMove = selectedMoves.find(
+        (move) => move.to === square
+      );
+
+      if (chosenMove) {
+        if (executeAnalysisMove(selectedSquare, square)) return;
+      }
+    }
+
+    const piece = chess.get(square as Square);
+
+    if (piece && piece.color === chess.turn()) {
+      const possibleMoves = chess.moves({
+        square: square as Square,
+        verbose: true,
+      });
+
+      setSelectedSquare(square);
+      setLegalTargets(possibleMoves.map((move) => move.to));
+    } else {
+      setSelectedSquare(null);
+      setLegalTargets([]);
+    }
+  };
+
+  const displayEvaluationCp = positionAnalysis
+    ? positionAnalysis.evaluation_cp_white
+    : analysisFen !== null
+      ? null
+      : selectedMove
+        ? selectedMove.evaluation_after_cp
+        : (moves[0]?.evaluation_before_cp ?? null);
+
+  const displayMateWhite = positionAnalysis
+    ? positionAnalysis.mate_white
+    : analysisFen !== null
+      ? null
+      : selectedMove
+        ? selectedMove.mate_after_white
+        : (moves[0]?.mate_before_white ?? null);
+
+  const whitePercent = evaluationWhitePercent(
+    displayEvaluationCp,
+    displayMateWhite
+  );
+
+  const evaluationLabel =
+    displayEvaluationCp === null && displayMateWhite === null
+      ? "–"
+      : formatEvaluation(displayEvaluationCp, displayMateWhite);
+
+  const analysisReady = selectedGame?.status === "completed";
+
+  const progress = selectedGame && selectedGame.total_plies > 0
+    ? Math.min(
+        100,
+        (selectedGame.progress_plies / selectedGame.total_plies) * 100
+      )
+    : 0;
+
+  // Pfeiltasten bewegen durch die gespeicherte Partie.
+  useEffect(() => {
+    if (selectedGame?.status !== "completed") return;
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
+        return;
+      }
+
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+
+      const target = event.target;
+
+      if (
+        target instanceof HTMLElement &&
+        (
+          target.isContentEditable ||
+          target.closest("input, textarea, select, [contenteditable='true']")
+        )
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      resetBoardAnalysis();
+
+      if (event.key === "ArrowLeft") {
+        setSelectedPly((current) => Math.max(0, current - 1));
+      } else {
+        setSelectedPly((current) => Math.min(moves.length, current + 1));
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [selectedGame?.status, moves.length, resetBoardAnalysis]);
+
+  const analyzeCurrentPosition = useCallback(
+    async (fen: string, signal?: AbortSignal) => {
+      const requestId = ++analysisSequence.current;
+
+      setPositionAnalyzing(true);
+      setPositionAnalysis(null);
+      setPositionAnalysisError("");
+
+      try {
+        const response = await fetch(`${API}/api/analyze/position`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          signal,
+          body: JSON.stringify({
+            fen,
+            limit_mode: analysisLimitMode,
+            seconds: analysisSeconds,
+            depth: analysisDepth,
+            nodes: analysisNodes,
+            multipv: analysisMultiPv,
+          }),
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(
+            typeof data.detail === "string"
+              ? data.detail
+              : "Die Stellungsanalyse ist fehlgeschlagen."
+          );
+        }
+
+        if (requestId === analysisSequence.current) {
+          const result = data as PositionAnalysis;
+          setPositionAnalysis(result);
+          setAnalysisLastMoveClassification(
+            classifyLocalAnalysisMove(analysisLastMoveContext, result) ??
+              "unclassified"
+          );
+        }
+      } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") {
+          return;
+        }
+
+        if (requestId === analysisSequence.current) {
+          setPositionAnalysisError(
+            err instanceof Error
+              ? err.message
+              : "Die Stellungsanalyse ist fehlgeschlagen."
+          );
+        }
+      } finally {
+        if (requestId === analysisSequence.current) {
+          setPositionAnalyzing(false);
+        }
+      }
+    },
+    [
+      analysisLastMoveContext,
+      analysisLimitMode,
+      analysisSeconds,
+      analysisDepth,
+      analysisNodes,
+      analysisMultiPv,
+    ]
+  );
+
+  // Jede neue Brettstellung wird automatisch analysiert.
+  // Eine kurze Verzögerung verhindert unnötige Analysen beim schnellen Blättern.
+  useEffect(() => {
+    if (!analysisReady) return;
+
+    const controller = new AbortController();
+
+    const timer = window.setTimeout(() => {
+      void analyzeCurrentPosition(boardFen, controller.signal);
+    }, 450);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+      analysisSequence.current += 1;
+    };
+  }, [boardFen, analysisReady, analyzeCurrentPosition]);
+
+  // Die ausgewählte Zugposition bleibt in der Zugliste sichtbar.
+  useEffect(() => {
+    if (selectedPly <= 0) return;
+
+    const container = moveListRef.current;
+    const moveElement = container?.querySelector<HTMLElement>(
+      `[data-ply="${selectedPly}"]`
+    );
+
+    moveElement?.scrollIntoView({
+      behavior: "smooth",
+      block: "nearest",
+    });
+  }, [selectedPly, selectedGameId, selectedGame?.moves.length]);
+
+  return (
+    <main className="min-h-screen bg-[#080d18] text-slate-100">
+
+      <header className="border-b border-slate-800 bg-[#0c1422]">
+        <div className="mx-auto flex max-w-[1500px] items-center justify-between px-6 py-5">
+          <div>
+            <div className="text-xs font-bold tracking-[0.3em] text-emerald-400">
+              CHESS INTELLIGENCE
+            </div>
+            <h1 className="mt-1 text-2xl font-bold tracking-tight">
+              AuditChess
+            </h1>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <a
+              href="/players"
+              className="rounded-lg border border-slate-700 px-4 py-2 text-sm text-slate-300 transition hover:border-emerald-700 hover:text-emerald-300"
+            >
+              Spieleranalyse
+            </a>
+            <div className="rounded-full border border-emerald-800 px-4 py-2 text-xs text-emerald-400">
+              LOCAL ANALYSIS
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <div className="mx-auto max-w-[1500px] space-y-6 px-6 py-8">
+
+        {error && (
+          <div className="rounded-xl border border-red-900 bg-red-950/40 p-4 text-sm text-red-300">
+            {error}
+          </div>
+        )}
+
+        {success && (
+          <div className="rounded-xl border border-emerald-900 bg-emerald-950/40 p-4 text-sm text-emerald-300">
+            {success}
+          </div>
+        )}
+
+        <section className="grid gap-6 lg:grid-cols-[340px_1fr]">
+
+          {/* Linke Spalte: Import und Partienhistorie */}
+
+          <aside className="space-y-5">
+
+            <div className="rounded-2xl border border-slate-800 bg-[#111b2b] p-5">
+              <h2 className="text-lg font-semibold">
+                Chess.com-Partien laden
+              </h2>
+
+              <p className="mt-2 text-sm text-slate-400">
+                Gib Deinen Chess.com-Benutzernamen ein, um Deine jüngsten
+                öffentlichen Partien zu importieren.
+              </p>
+
+              <div className="mt-4 space-y-3">
+                <div>
+                  <label
+                    htmlFor="chesscom-username"
+                    className="mb-1 block text-xs font-medium text-slate-400"
+                  >
+                    Chess.com-Benutzername
+                  </label>
+
+                  <input
+                    id="chesscom-username"
+                    type="text"
+                    list="chesscom-player-suggestions"
+                    autoComplete="on"
+                    value={chessComUsername}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      setChessComUsername(value);
+                      setChessComCanRefresh(false);
+
+                      try {
+                        window.localStorage.setItem(
+                          "auditchess.chesscom.username",
+                          value
+                        );
+                      } catch {
+                        // Lokales Speichern ist optional.
+                      }
+                    }}
+                    placeholder="z. B. MagnusCarlsen"
+                    suppressHydrationWarning
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white outline-none transition focus:border-emerald-500"
+                  />
+
+                  <datalist id="chesscom-player-suggestions">
+                    {chessComPlayers.map((player) => (
+                      <option key={player} value={player} />
+                    ))}
+                  </datalist>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="chesscom-count"
+                    className="mb-1 block text-xs font-medium text-slate-400"
+                  >
+                    Anzahl der jüngsten Partien beim Erstimport
+                  </label>
+
+                  <input
+                    id="chesscom-count"
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={chessComCount}
+                    onChange={(event) => {
+                      const value = Number(event.target.value);
+                      setChessComCount(
+                        Math.max(1, Math.min(100, value || 1))
+                      );
+                    }}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white outline-none focus:border-emerald-500"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void handleChessComSync("import")}
+                  disabled={chessComBusy !== null || uploading || !chessComUsername.trim()}
+                  className="w-full rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {chessComBusy === "import"
+                    ? "Lade Partien ..."
+                    : `Letzte ${chessComCount} Partien herunterladen`}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleChessComSync("refresh")}
+                  disabled={
+                    chessComBusy !== null ||
+                    uploading ||
+                    !chessComUsername.trim() ||
+                    !chessComCanRefresh
+                  }
+                  className="w-full rounded-xl border border-slate-600 bg-slate-800 px-4 py-3 text-sm font-semibold text-slate-200 transition hover:border-emerald-700 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {chessComBusy === "refresh"
+                    ? "Suche neue Partien ..."
+                    : "Neue Partien aktualisieren"}
+                </button>
+
+                <p className="text-xs leading-5 text-slate-500">
+                  {chessComCanRefresh
+                    ? "Erstimport vorhanden. Aktualisieren lädt nur bislang unbekannte Partien."
+                    : "Aktualisieren wird erst nach einem erfolgreichen Erstimport für diesen Spieler freigeschaltet."}
+                </p>
+              </div>
+
+              <div className="my-5 border-t border-slate-800" />
+
+              <h3 className="text-sm font-semibold text-slate-300">
+                Alternativ: PGN-Datei hochladen
+              </h3>
+
+              <form onSubmit={handleUpload} className="mt-3 space-y-3">
+                <input
+                  ref={fileInput}
+                  type="file"
+                  accept=".pgn"
+                  className="block w-full text-sm text-slate-400 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-700 file:px-3 file:py-2 file:text-sm file:text-white hover:file:bg-slate-600"
+                />
+
+                <button
+                  type="submit"
+                  disabled={uploading || chessComBusy !== null}
+                  className="w-full rounded-xl border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-300 transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {uploading ? "Importiere ..." : "PGN-Datei importieren"}
+                </button>
+              </form>
+
+              <p className="mt-4 text-[10px] leading-4 text-slate-500">
+                AuditChess ist ein unabhängiges Projekt und weder mit Chess.com
+                verbunden noch von Chess.com unterstützt.
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-slate-800 bg-[#111b2b] p-5">
+              <div className="flex items-center justify-between">
+                <h2 className="font-semibold">
+                  Deine Partien
+                </h2>
+
+                <button
+                  onClick={() => refreshGames().catch(console.error)}
+                  className="text-xs text-emerald-400 hover:text-emerald-300"
+                >
+                  Aktualisieren
+                </button>
+              </div>
+
+              <div className="mt-4 space-y-2">
+
+                {loading && (
+                  <p className="text-sm text-slate-500">
+                    Lade Partien ...
+                  </p>
+                )}
+
+                {!loading && games.length === 0 && (
+                  <p className="text-sm text-slate-500">
+                    Noch keine Partien importiert.
+                  </p>
+                )}
+
+                {games.map((game) => (
+                  <button
+                    key={game.id}
+                    onClick={() => selectGame(game.id)}
+                    className={`w-full rounded-xl border p-3 text-left transition ${
+                      selectedGameId === game.id
+                        ? "border-emerald-700 bg-emerald-950/30"
+                        : "border-slate-800 bg-slate-900/50 hover:bg-slate-800"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs text-slate-500">
+                        Partie #{game.id}
+                      </span>
+                      <span className={`text-xs ${statusColor(game.status)}`}>
+                        {statusLabel(game.status)}
+                      </span>
+                    </div>
+
+                    <div className="mt-2 text-sm font-medium">
+                      {game.white} – {game.black}
+                    </div>
+
+                    <div className="mt-1 text-xs text-slate-500">
+                      {game.result} · {game.game_date ?? "Kein Datum"}
+                    </div>
+                  </button>
+                ))}
+
+              </div>
+            </div>
+          </aside>
+
+          {/* Rechte Spalte: Analyse */}
+
+          <section className="min-w-0 space-y-5">
+
+            {!selectedGame && (
+              <div className="flex min-h-[420px] flex-col items-center justify-center rounded-2xl border border-slate-800 bg-[#111b2b] p-8 text-center">
+                <div className="text-5xl text-emerald-500">♟</div>
+                <h2 className="mt-5 text-2xl font-bold">
+                  Willkommen bei AuditChess
+                </h2>
+                <p className="mt-3 max-w-md text-sm leading-6 text-slate-400">
+                  Importiere deine erste Partie oder wähle
+                  eine vorhandene Partie aus, um die
+                  Stockfish-Analyse zu betrachten.
+                </p>
+              </div>
+            )}
+
+            {selectedGame && (
+              <>
+                <div className="grid gap-3 xl:grid-cols-[minmax(250px,0.72fr)_minmax(0,1.28fr)]">
+
+                  {/* Eigenständige Titelkarte */}
+                  <div className="rounded-xl border border-slate-800 bg-[#111b2b] p-3">
+                    <div className="text-xs text-slate-500">
+                      PARTIE #{selectedGame.id}
+                    </div>
+
+                    <h2 className="mt-1 text-lg font-bold">
+                      {selectedGame.white} – {selectedGame.black}
+                    </h2>
+
+                    <p className="mt-1 text-xs text-slate-400">
+                      {selectedGame.event ?? "Schachpartie"} · {selectedGame.result}
+                    </p>
+
+                    {gameAccuracy !== null && (
+                      <p className="mt-2 text-xs text-slate-400">
+                        Gesamt-Accuracy:
+                        <strong className="ml-1 text-emerald-400">
+                          {gameAccuracy.toFixed(1)} %
+                        </strong>
+                      </p>
+                    )}
+
+                    <div className={`mt-2 text-xs ${statusColor(selectedGame.status)}`}>
+                      {statusLabel(selectedGame.status)}
+                    </div>
+
+                    {(selectedGame.status === "running" ||
+                      selectedGame.status === "queued") && (
+                      <div className="mt-3">
+                        <div className="flex justify-between text-xs text-slate-400">
+                          <span>Analysefortschritt</span>
+                          <span>
+                            {selectedGame.progress_plies} / {selectedGame.total_plies}
+                          </span>
+                        </div>
+
+                        <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-800">
+                          <div
+                            className="h-full rounded-full bg-emerald-500 transition-all"
+                            style={{ width: `${progress}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {selectedGame.status === "failed" && (
+                      <p className="mt-3 text-sm text-red-400">
+                        {selectedGame.analysis_error ?? "Analyse fehlgeschlagen."}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Eigenständige Diagrammkarte – separates Geschwister-Div */}
+                  <div className="rounded-xl border border-slate-800 bg-[#111b2b] p-3">
+                    <div className="mb-2 flex justify-end">
+                      {detectedUserColor ? (
+                        <span className="text-[10px] text-slate-500">
+                          Eigene Farbe automatisch erkannt
+                        </span>
+                      ) : (
+                        <label className="flex items-center gap-2 text-xs text-slate-400">
+                          Deine Farbe:
+                          <select
+                            value={manualPlayerColor}
+                            onChange={(event) =>
+                              setManualPlayerColor(
+                                event.target.value as "white" | "black"
+                              )
+                            }
+                            className="rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-white"
+                          >
+                            <option value="white">Weiß</option>
+                            <option value="black">Schwarz</option>
+                          </select>
+                        </label>
+                      )}
+                    </div>
+
+                    <EvaluationChart
+                      moves={moves}
+                      selectedPly={selectedPly}
+                      userColor={userColor}
+                    />
+                  </div>
+
+                </div>
+
+                {showGameOverview && (
+                  <div className="rounded-xl border border-slate-800 bg-[#111b2b] p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h3 className="text-sm font-semibold">
+                          Partienübersicht
+                        </h3>
+                        <p className="mt-1 text-xs text-slate-500">
+                          Zusammenfassung beim Öffnen der Partie
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setShowGameOverview(false)}
+                        className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-600"
+                      >
+                        Übersicht schließen · Züge analysieren
+                      </button>
+                    </div>
+
+                    <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                      <div className="rounded-lg border border-slate-800 bg-slate-900 p-3">
+                        <div className="text-xs text-slate-500">
+                          Gesamt-Accuracy
+                        </div>
+                        <div className="mt-1 text-2xl font-bold text-emerald-400">
+                          {gameAccuracy === null
+                            ? "–"
+                            : `${gameAccuracy.toFixed(1)} %`}
+                        </div>
+                      </div>
+
+                      <div className="rounded-lg border border-slate-800 bg-slate-900 p-3">
+                        <div className="text-xs text-slate-500">
+                          Analysierte Halbzüge
+                        </div>
+                        <div className="mt-1 text-2xl font-bold text-slate-200">
+                          {moves.length} / {selectedGame.total_plies}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="mt-3">
+                      <div className="mb-2 text-xs font-semibold text-slate-300">
+                        Verteilung der Zugarten
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
+                        {Object.entries(gameClassificationCounts)
+                          .filter(([, count]) => count > 0)
+                          .sort((a, b) => b[1] - a[1])
+                          .map(([category, count]) => (
+                            <span
+                              key={category}
+                              className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-300"
+                            >
+                              {classificationLabel(category)}: {count}
+                            </span>
+                          ))}
+
+                        {classifiedGameMoves === 0 && (
+                          <span className="text-xs text-slate-500">
+                            Zugklassifikationen stehen noch aus.
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+
+                  </div>
+                )}
+
+                {analysisReady && (
+                  <>
+                    <div className="grid gap-5 xl:grid-cols-[minmax(300px,1fr)_minmax(280px,0.85fr)]">
+
+                    {/* Schachbrett und Zugnavigation */}
+
+                    <div className="min-w-0 space-y-3">
+
+                    <div className="rounded-2xl border border-slate-800 bg-[#111b2b] p-3 sm:p-4">
+
+                      <div className="mb-3 flex items-center justify-between">
+                        <h3 className="font-semibold">
+                          Spielposition
+                        </h3>
+                        <span className="text-xs text-slate-400">
+                          {selectedPly} / {moves.length} Halbzüge
+                        </span>
+                      </div>
+
+                      <div className="mx-auto flex w-full max-w-[640px] items-stretch gap-2">
+                        {/* Schmale Bewertungsleiste: Schwarz oben, Weiß unten. */}
+                        <div
+                          className="flex w-8 shrink-0 flex-col items-center gap-1 self-stretch"
+                          aria-label={`Stellungsbewertung aus weißer Sicht: ${evaluationLabel}`}
+                        >
+                          <span className="whitespace-nowrap text-[9px] font-semibold text-slate-300">
+                            {evaluationLabel}
+                          </span>
+
+                          <div
+                            className="relative w-3 min-h-0 flex-1 overflow-hidden rounded-sm border border-slate-600 bg-slate-950"
+                            title={`Bewertung: ${evaluationLabel}`}
+                          >
+                            <div
+                              className="absolute inset-x-0 bottom-0 bg-slate-100 transition-all duration-300"
+                              style={{ height: `${whitePercent}%` }}
+                            />
+                            <div
+                              className="absolute inset-x-0 border-t-2 border-emerald-400"
+                              style={{ top: `${100 - whitePercent}%` }}
+                            />
+                          </div>
+
+                          <span className="text-[8px] text-slate-400">W</span>
+                        </div>
+
+                        <div className="min-w-0 w-full max-w-[560px] flex-1">
+                          <Chessboard
+                            options={{
+                              position: boardFen,
+                              boardOrientation: "white",
+                              allowDragging: true,
+                              showNotation: true,
+                              onPieceDrop: handlePieceDrop,
+                              onSquareClick: handleSquareClick,
+                              squareRenderer: ({ square, piece, children }) => (
+                                <div className="relative h-full w-full">
+                                  {children}
+
+                                  {square === selectedSquare && (
+                                    <span className="pointer-events-none absolute inset-1 z-10 rounded-md ring-4 ring-amber-400/90" />
+                                  )}
+
+                                  {legalTargets.includes(square) && (
+                                    <span
+                                      className={`pointer-events-none absolute z-10 rounded-full ${
+                                        piece
+                                          ? "inset-1 border-4 border-emerald-400/80"
+                                          : "left-1/2 top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 bg-emerald-500/70 shadow"
+                                      }`}
+                                    />
+                                  )}
+
+                                  {square === lastMoveMarkerSquare &&
+                                    lastMoveMarkerLabel &&
+                                    moveIconFile(lastMoveMarkerLabel) && (
+                                      <Image
+                                        src={`/move-icons/${moveIconFile(lastMoveMarkerLabel)}.png`}
+                                        alt={`Zugbewertung: ${lastMoveMarkerLabel}`}
+                                        title={`Zugbewertung: ${lastMoveMarkerLabel}`}
+                                        width={24}
+                                        height={24}
+                                        sizes="24px"
+                                        className="pointer-events-none absolute right-0.5 top-0.5 z-20 h-5 w-5 object-contain drop-shadow-lg sm:h-6 sm:w-6"
+                                      />
+                                    )}
+                                </div>
+                              ),
+                            }}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="mt-4 flex flex-wrap items-center gap-2">
+                        {analysisFen !== null && (
+                          <button
+                            type="button"
+                            onClick={resetBoardAnalysis}
+                            className="rounded-lg border border-slate-600 px-4 py-2 text-sm text-slate-300 transition hover:border-emerald-600 hover:text-emerald-300"
+                          >
+                            Zurück zur Partie
+                          </button>
+                        )}
+
+                        <span className="text-xs text-slate-500">
+                          Pfeiltasten links/rechts: Partie zurück und vor.
+                        </span>
+                      </div>
+
+                      {analysisFen !== null && (
+                        <p className="mt-2 text-xs text-emerald-300">
+                          Freie Analyseposition – Änderungen werden nicht in der Partie gespeichert.
+                        </p>
+                      )}
+
+                      {positionAnalysisError && (
+                        <p className="mt-3 text-sm text-red-400">
+                          {positionAnalysisError}
+                        </p>
+                      )}
+
+                      {positionAnalyzing && (
+                        <p className="mt-3 text-xs text-slate-400">
+                          Stockfish analysiert die aktuelle Stellung ...
+                        </p>
+                      )}
+
+                      <div className="mt-3 grid grid-cols-4 gap-2">
+                        <button
+                          disabled={selectedPly === 0}
+                          onClick={() => goToPly(0)}
+                          className="rounded-lg bg-slate-800 py-2 text-xs hover:bg-slate-700 disabled:opacity-30"
+                        >
+                          |&lt;
+                        </button>
+
+                        <button
+                          disabled={selectedPly === 0}
+                          onClick={() => goToPly((value) => Math.max(0, value - 1))}
+                          className="rounded-lg bg-slate-800 py-2 text-xs hover:bg-slate-700 disabled:opacity-30"
+                        >
+                          &lt;
+                        </button>
+
+                        <button
+                          disabled={selectedPly >= moves.length}
+                          onClick={() => goToPly((value) => Math.min(moves.length, value + 1))}
+                          className="rounded-lg bg-slate-800 py-2 text-xs hover:bg-slate-700 disabled:opacity-30"
+                        >
+                          &gt;
+                        </button>
+
+                        <button
+                          disabled={selectedPly >= moves.length}
+                          onClick={() => goToPly(moves.length)}
+                          className="rounded-lg bg-slate-800 py-2 text-xs hover:bg-slate-700 disabled:opacity-30"
+                        >
+                          &gt;|
+                        </button>
+                      </div>
+
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-900 px-3 py-2 text-xs">
+                        <span className="text-slate-300">
+                          {selectedMove
+                            ? `${selectedMove.move_number}${selectedMove.color === "white" ? "." : "..."} ${selectedMove.san}`
+                            : "Ausgangsstellung"}
+                        </span>
+
+                        {nextMove && (
+                          <span className="text-slate-400">
+                            Nächster Zug {nextMove.san}:{" "}
+                            <strong className={
+                              nextMoveEvalDelta === null
+                                ? "text-slate-300"
+                                : nextMoveEvalDelta >= 0
+                                  ? "text-emerald-400"
+                                  : "text-red-400"
+                            }>
+                              {nextMoveEvalText}
+                            </strong>
+                          </span>
+                        )}
+                      </div>
+
+                    </div>
+
+                      <div className="rounded-2xl border border-slate-800 bg-[#111b2b] p-3">
+
+                        <h3 className="font-semibold">
+                          Zugliste
+                        </h3>
+
+                        <div ref={moveListRef} className="mt-2 max-h-[210px] overflow-y-auto">
+                          <div className="grid grid-cols-[48px_1fr_1fr] gap-2 border-b border-slate-800 pb-2 text-xs text-slate-500">
+                            <span>Zug</span>
+                            <span>Weiß</span>
+                            <span>Schwarz</span>
+                          </div>
+
+                          {Array.from(
+                            { length: Math.ceil(moves.length / 2) },
+                            (_, rowIndex) => {
+                              const whiteMove = moves[rowIndex * 2];
+                              const blackMove = moves[rowIndex * 2 + 1];
+
+                              return (
+                                <div
+                                  key={rowIndex}
+                                  className="grid grid-cols-[48px_1fr_1fr] gap-2 border-b border-slate-800/60 py-2 text-sm"
+                                >
+                                  <span className="text-slate-500">
+                                    {rowIndex + 1}.
+                                  </span>
+
+                                  <button
+                                    data-ply={whiteMove.ply}
+                                    onClick={() => goToPly(whiteMove.ply)}
+                                    className={`rounded px-2 py-0.5 text-left text-xs ${
+                                      selectedPly === whiteMove.ply
+                                        ? "bg-emerald-900 text-emerald-300"
+                                        : "hover:bg-slate-800"
+                                    }`}
+                                  >
+                                    {whiteMove.san}
+                                  </button>
+
+                                  {blackMove ? (
+                                    <button
+                                      data-ply={blackMove.ply}
+                                      onClick={() => goToPly(blackMove.ply)}
+                                      className={`rounded px-2 py-0.5 text-left text-xs ${
+                                        selectedPly === blackMove.ply
+                                          ? "bg-emerald-900 text-emerald-300"
+                                          : "hover:bg-slate-800"
+                                      }`}
+                                    >
+                                      {blackMove.san}
+                                    </button>
+                                  ) : (
+                                    <span className="text-slate-600">–</span>
+                                  )}
+                                </div>
+                              );
+                            }
+                          )}
+                        </div>
+                      </div>
+
+
+                  </div>
+
+                    {/* Engine-Pfade und Stockfish-Einstellungen */}
+
+                    <div className="min-w-0 space-y-3">
+
+
+
+
+                    <div className="rounded-xl border border-slate-800 bg-[#111b2b] p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-sm font-semibold">
+                          Taktische Erklärungen
+                        </h3>
+                        <span className="text-[10px] text-slate-500">
+                          {tacticalMove
+                            ? `Zug ${tacticalMove.move_number}${tacticalMove.color === "white" ? "." : "..."} ${tacticalMove.san}`
+                            : "Noch keine Zugdaten"}
+                        </span>
+                      </div>
+
+                      {tacticalMove &&
+                      tacticalMove.tactical_findings.length > 0 ? (
+                        <div className="mt-2 space-y-2">
+                          {tacticalMove.tactical_findings.map((finding) => (
+                            <div
+                              key={finding.id}
+                              className="rounded-lg border border-slate-700 bg-slate-900 p-2"
+                            >
+                              <div className="text-xs font-semibold text-emerald-400">
+                                {{
+                                  check: "Schachgebot",
+                                  fork_candidate: "Gabel-Kandidat",
+                                  absolute_pin: "Absolute Fesselung",
+                                  material_capture_candidate: "Materialschlag",
+                                  skewer_candidate: "Spieß-Kandidat",
+                                  hanging_piece_candidate: "Ungedeckte Figur",
+                                  forced_mate: "Forcierte Mattfolge",
+                                }[finding.motif] ?? finding.motif}
+                              </div>
+                              <p className="mt-1 text-xs leading-5 text-slate-300">
+                                {finding.description}
+                              </p>
+                              <div className="mt-1 text-[10px] text-slate-500">
+                                Engine-Antwort: {finding.reply_move_san}
+                                {finding.attacker_square &&
+                                  ` · Angreifer: ${finding.attacker_square}`}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="mt-2 text-xs text-slate-500">
+                          {analysisReady
+                            ? "Für diesen Zug liegen keine taktischen Hinweise vor."
+                            : "Taktische Erklärungen erscheinen mit den Analyseergebnissen."}
+                        </p>
+                      )}
+                    </div>
+
+                      <div className="rounded-2xl border border-slate-800 bg-[#111b2b] p-3 sm:p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h3 className="font-semibold">
+                            Drei beste Engine-Pfade
+                          </h3>
+                          <span className="text-[10px] text-slate-500">
+                            Stockfish · aktuelle Stellung
+                          </span>
+                        </div>
+
+                        <p className="mt-1 text-xs text-slate-500">
+                          Die stärksten Fortsetzungen samt Varianten.
+                        </p>
+
+                        {positionAnalyzing && (
+                          <p className="mt-3 text-xs text-slate-400">
+                            Stockfish berechnet die Fortsetzungen ...
+                          </p>
+                        )}
+
+                        {positionAnalysis && (
+                          <div className="mt-3 space-y-3">
+                            {positionAnalysis.lines.map((line) => (
+                              <div
+                                key={line.rank}
+                                className="rounded-lg border border-slate-700 bg-slate-900 p-3"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2">
+                                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-800 text-xs font-bold text-slate-300">
+                                      {line.rank}
+                                    </span>
+                                    <span className="font-semibold text-emerald-400">
+                                      {line.best_move_san ?? "Kein Zug"}
+                                    </span>
+                                  </div>
+
+                                  <span className="text-sm font-semibold text-slate-200">
+                                    {formatEvaluation(
+                                      line.evaluation_cp_white,
+                                      line.mate_white
+                                    )}
+                                  </span>
+                                </div>
+
+                                <p className="mt-2 text-sm leading-6 text-slate-300">
+                                  {line.pv_san ?? "Keine Folgevariante verfügbar"}
+                                </p>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {!positionAnalysis && !positionAnalyzing && (
+                          <p className="mt-3 text-sm text-slate-500">
+                            Für diese Stellung liegt noch keine Engine-Analyse vor.
+                          </p>
+                        )}
+
+                        {positionAnalysis && (
+                          <div className="mt-3 flex justify-between text-[10px] text-slate-500">
+                            <span>
+                              Tiefe: {positionAnalysis.depth ?? "–"}
+                            </span>
+                            <span>
+                              {positionAnalysis.nodes?.toLocaleString("de-DE") ?? "–"} Knoten
+                            </span>
+                          </div>
+                        )}
+
+                        {positionAnalysisError && (
+                          <p className="mt-3 text-xs text-red-400">
+                            {positionAnalysisError}
+                          </p>
+                        )}
+
+                        <details className="mt-4 rounded-lg border border-slate-700 bg-slate-900">
+                          <summary className="cursor-pointer px-3 py-3 text-sm font-semibold text-slate-200">
+                            Stockfish-Einstellungen
+                          </summary>
+
+                          <div className="grid gap-3 border-t border-slate-700 p-3 sm:grid-cols-2">
+                            <label className="block text-xs text-slate-400">
+                              Suchbegrenzung
+                              <select
+                                value={analysisLimitMode}
+                                onChange={(event) =>
+                                  setAnalysisLimitMode(
+                                    event.target.value as "time" | "depth" | "nodes"
+                                  )
+                                }
+                                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                              >
+                                <option value="time">Zeit</option>
+                                <option value="depth">Tiefe</option>
+                                <option value="nodes">Knotenzahl</option>
+                              </select>
+                            </label>
+
+                            {analysisLimitMode === "time" && (
+                              <label className="block text-xs text-slate-400">
+                                Denkzeit in Sekunden
+                                <input
+                                  type="number"
+                                  min="0.1"
+                                  max="30"
+                                  step="0.1"
+                                  value={analysisSeconds}
+                                  onChange={(event) =>
+                                    setAnalysisSeconds(
+                                      Math.max(0.1, Math.min(30, Number(event.target.value) || 0.1))
+                                    )
+                                  }
+                                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                                />
+                              </label>
+                            )}
+
+                            {analysisLimitMode === "depth" && (
+                              <label className="block text-xs text-slate-400">
+                                Maximale Tiefe
+                                <input
+                                  type="number"
+                                  min="1"
+                                  max="60"
+                                  step="1"
+                                  value={analysisDepth}
+                                  onChange={(event) =>
+                                    setAnalysisDepth(
+                                      Math.max(1, Math.min(60, Number(event.target.value) || 1))
+                                    )
+                                  }
+                                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                                />
+                              </label>
+                            )}
+
+                            {analysisLimitMode === "nodes" && (
+                              <label className="block text-xs text-slate-400">
+                                Maximale Knotenzahl
+                                <input
+                                  type="number"
+                                  min="10000"
+                                  max="100000000"
+                                  step="10000"
+                                  value={analysisNodes}
+                                  onChange={(event) =>
+                                    setAnalysisNodes(
+                                      Math.max(10000, Math.min(100000000, Number(event.target.value) || 10000))
+                                    )
+                                  }
+                                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                                />
+                              </label>
+                            )}
+
+                            <label className="block text-xs text-slate-400">
+                              Anzahl der Varianten
+                              <select
+                                value={analysisMultiPv}
+                                onChange={(event) =>
+                                  setAnalysisMultiPv(Number(event.target.value))
+                                }
+                                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                              >
+                                <option value={1}>1 Variante</option>
+                                <option value={2}>2 Varianten</option>
+                                <option value={3}>3 Varianten</option>
+                              </select>
+                            </label>
+
+                            <p className="text-[11px] leading-5 text-slate-500 sm:col-span-2">
+                              Eine Änderung dieser Werte startet automatisch
+                              eine neue Analyse der aktuellen Stellung.
+                            </p>
+                          </div>
+                        </details>
+
+                        <button
+                          type="button"
+                          onClick={() => void analyzeCurrentPosition(boardFen)}
+                          disabled={positionAnalyzing}
+                          className="mt-3 w-full rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-600 disabled:cursor-wait disabled:opacity-50"
+                        >
+                          {positionAnalyzing
+                            ? "Stockfish rechnet ..."
+                            : "Analyse erneuern"}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  </>
+                )}
+              </>
+            )}
+          </section>
+        </section>
+
+        <footer className="border-t border-slate-800 py-5 text-center text-xs text-slate-600">
+          AuditChess · Local Chess Intelligence · Development Preview
+        </footer>
+      </div>
+    </main>
+  );
+}

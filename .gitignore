@@ -1,0 +1,38 @@
+
+# Zugangsdaten
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+
+# Schlüssel und Zertifikate
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Lokale Daten
+*.sqlite*
+*.db
+*.log
+*.pgn
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Frontend
+node_modules/
+.next/
+out/
+dist/
+build/
+
+# Sicherungskopien
+*.bak
+*.before-*
+

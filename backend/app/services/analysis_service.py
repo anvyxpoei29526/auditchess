@@ -1,0 +1,418 @@
+import io
+import os
+from datetime import datetime, timezone
+
+import chess
+import chess.engine
+import chess.pgn
+
+from app.database import SessionLocal
+from app.models import Game, MoveAnalysis, TacticalFinding
+from app.services.tactical_analyzer import detect_tactical_motifs
+from app.services.tactical_verifier import verify_tactical_findings
+from app.services.tactical_advanced import (
+    build_previous_capture_context,
+    detect_forced_mate_finding,
+    detect_intermezzo_candidate,
+)
+
+
+
+def classify_move(
+    loss_cp: int,
+    played_move: str,
+    best_move: str | None,
+    before_mate: int | None = None,
+    after_mate: int | None = None,
+) -> str:
+
+    if best_move and played_move == best_move:
+        return "best"
+
+    if before_mate is not None and before_mate > 0:
+        if after_mate is None or after_mate <= 0:
+            return "missed_mate"
+        if after_mate > before_mate:
+            return "missed_mate"
+        return "good"
+
+    if before_mate is not None and before_mate < 0:
+        return "forced_loss"
+
+    if after_mate is not None and after_mate < 0:
+        return "blunder"
+
+    if after_mate is not None and after_mate > 0:
+        return "good"
+
+    if loss_cp < 50:
+        return "good"
+    if loss_cp < 100:
+        return "inaccuracy"
+    if loss_cp < 200:
+        return "mistake"
+
+    return "blunder"
+
+
+def score_in_white_cp(info: dict) -> int | None:
+    """
+    Gibt nur normale Centipawn-Bewertungen zurück.
+    Mattbewertungen werden getrennt gespeichert.
+    """
+    score = info["score"].pov(chess.WHITE)
+    value = score.score()
+
+    return int(value) if value is not None else None
+
+
+def pv_to_san(
+    board: chess.Board,
+    pv: list[chess.Move],
+    max_moves: int = 10,
+) -> str:
+    """
+    Wandelt die Engine-Hauptvariante
+    in lesbare Schachnotation um.
+    """
+
+    position = board.copy(stack=False)
+    notation = []
+
+    for move in pv[:max_moves]:
+        if move not in position.legal_moves:
+            break
+
+        notation.append(position.san(move))
+        position.push(move)
+
+    return " ".join(notation)
+
+
+def analyze_game(game_id: int) -> None:
+    """
+    RQ-Hintergrundjob:
+    Analysiert eine vollständige Partie mit Stockfish.
+    """
+
+    db = SessionLocal()
+
+    try:
+        game = db.get(Game, game_id)
+
+        if game is None:
+            return
+
+        game.status = "running"
+        game.analysis_error = None
+
+        pgn_text = game.pgn_text
+
+        pgn_game = chess.pgn.read_game(
+            io.StringIO(pgn_text)
+        )
+
+        if pgn_game is None:
+            raise ValueError("PGN konnte nicht gelesen werden.")
+
+        if pgn_game.errors:
+            raise ValueError(
+                f"PGN enthält fehlerhafte Züge: {pgn_game.errors}"
+            )
+
+        moves = list(pgn_game.mainline_moves())
+
+        if not moves:
+            raise ValueError("Die Partie enthält keine Züge.")
+
+        game.total_plies = len(moves)
+        game.progress_plies = 0
+
+        db.commit()
+
+        engine_path = os.getenv(
+            "STOCKFISH_PATH",
+            "/usr/local/bin/stockfish",
+        )
+
+        engine_workdir = os.getenv(
+            "STOCKFISH_WORKDIR",
+            "/opt/stockfish",
+        )
+
+        threads = int(
+            os.getenv("STOCKFISH_THREADS", "6")
+        )
+
+        hash_mb = int(
+            os.getenv("STOCKFISH_HASH_MB", "512")
+        )
+
+        analysis_seconds = float(
+            os.getenv("STOCKFISH_ANALYSIS_SECONDS", "0.15")
+        )
+
+        board = pgn_game.board()
+
+        result_rows = []
+        tactical_by_ply = {}
+
+        with chess.engine.SimpleEngine.popen_uci(
+            engine_path,
+            timeout=60,
+            cwd=engine_workdir,
+        ) as engine:
+
+            configuration = {}
+
+            if "Threads" in engine.options:
+                configuration["Threads"] = threads
+
+            if "Hash" in engine.options:
+                configuration["Hash"] = hash_mb
+
+            if configuration:
+                engine.configure(configuration)
+
+            limit = chess.engine.Limit(
+                time=analysis_seconds
+            )
+
+            # Ausgangsstellung einmal analysieren.
+            before_info = engine.analyse(
+                board,
+                limit,
+            )
+
+            for index, move in enumerate(moves):
+
+                mover = board.turn
+
+                fen_before = board.fen()
+
+                played_san = board.san(move)
+                played_uci = move.uci()
+
+                before_cp = score_in_white_cp(
+                    before_info
+                )
+
+                before_mate_for_mover = (
+                    before_info["score"].pov(mover).mate()
+                )
+
+                mate_before_white = (
+                    before_info["score"].pov(chess.WHITE).mate()
+                )
+
+                # Beste Engine-Variante vor dem gespielten Zug.
+                pv = before_info.get("pv", [])
+
+                best_move = pv[0] if pv else None
+
+                if best_move and best_move in board.legal_moves:
+                    best_san = board.san(best_move)
+                    best_uci = best_move.uci()
+                else:
+                    best_san = None
+                    best_uci = None
+
+                pv_san = pv_to_san(board, pv)
+
+                # Informationen zum letzten gegnerischen Schlag sichern,
+                # bevor der aktuell untersuchte Zug ausgeführt wird.
+                previous_capture_context = (
+                    build_previous_capture_context(board)
+                )
+
+                board.push(move)
+
+                fen_after = board.fen()
+
+                # Stellung nach dem tatsächlich gespielten Zug.
+                after_info = engine.analyse(
+                    board,
+                    limit,
+                )
+
+                after_cp = score_in_white_cp(
+                    after_info
+                )
+
+                after_mate_for_mover = (
+                    after_info["score"].pov(mover).mate()
+                )
+
+                mate_after_white = (
+                    after_info["score"].pov(chess.WHITE).mate()
+                )
+
+                # Beste gegnerische Antwort nach dem tatsächlich
+                # gespielten Zug aus der Stockfish-Analyse ermitteln.
+                opponent_pv = after_info.get("pv", [])
+
+                if opponent_pv and opponent_pv[0] in board.legal_moves:
+                    opponent_best_san = board.san(opponent_pv[0])
+                    opponent_best_uci = opponent_pv[0].uci()
+                else:
+                    opponent_best_san = None
+                    opponent_best_uci = None
+
+                opponent_pv_san = pv_to_san(
+                    board,
+                    opponent_pv,
+                )
+
+                # Bewertungsverlust aus Sicht des ziehenden Spielers.
+                color = "white" if mover == chess.WHITE else "black"
+
+                if before_cp is not None and after_cp is not None:
+                    if mover == chess.WHITE:
+                        loss_cp = before_cp - after_cp
+                    else:
+                        loss_cp = after_cp - before_cp
+
+                    loss_cp = max(0, int(loss_cp))
+                else:
+                    loss_cp = 0
+
+                candidates = detect_tactical_motifs(
+                    fen_after,
+                    opponent_best_uci,
+                    opponent_best_san,
+                )
+
+                if candidates:
+                    candidates = verify_tactical_findings(
+                        fen_after_player_move=fen_after,
+                        principal_variation=opponent_pv,
+                        findings=candidates,
+                        player_mate=after_mate_for_mover,
+                    )
+
+                # Forcierte Mattfolgen separat aus dem Stockfish-Mattwert
+                # und der tatsächlich nachgespielten Hauptvariante erfassen.
+                mate_finding = detect_forced_mate_finding(
+                    fen_after_player_move=fen_after,
+                    principal_variation=opponent_pv,
+                    mate_for_player=after_mate_for_mover,
+                    first_reply_san=opponent_best_san,
+                )
+
+                if mate_finding:
+                    candidates.append(mate_finding)
+
+                # Zwischenzug: Schach nach einem gegnerischen Schlag,
+                # gefolgt von der Rücknahme des schlagenden Steins.
+                intermezzo = detect_intermezzo_candidate(
+                    fen_after_player_move=fen_after,
+                    played_move_san=played_san,
+                    played_move_uci=played_uci,
+                    previous_capture_context=previous_capture_context,
+                    principal_variation=opponent_pv,
+                )
+
+                if intermezzo:
+                    candidates.append(intermezzo)
+
+                if candidates:
+                    tactical_by_ply[index + 1] = candidates
+
+                row = MoveAnalysis(
+                    game_id=game_id,
+                    ply=index + 1,
+                    move_number=(index // 2) + 1,
+                    color=color,
+                    san=played_san,
+                    uci=played_uci,
+                    fen_before=fen_before,
+                    fen_after=fen_after,
+                    best_move_san=best_san,
+                    best_move_uci=best_uci,
+                    evaluation_before_cp=before_cp,
+                    evaluation_after_cp=after_cp,
+                    evaluation_loss_cp=loss_cp,
+                    mate_before_white=mate_before_white,
+                    mate_after_white=mate_after_white,
+		    classification=classify_move(
+                        loss_cp,
+                        played_uci,
+                        best_uci,
+                        before_mate_for_mover,
+                        after_mate_for_mover,
+                    ),
+                    depth=before_info.get("depth"),
+                    nodes=before_info.get("nodes"),
+                    pv_san=pv_san,
+                    opponent_best_move_san=opponent_best_san,
+                    opponent_best_move_uci=opponent_best_uci,
+                    opponent_pv_san=opponent_pv_san,
+                )
+
+                result_rows.append(row)
+
+                # Fortschritt regelmäßig speichern.
+                current_progress = index + 1
+
+                if (
+                    current_progress % 5 == 0
+                    or current_progress == len(moves)
+                ):
+                    game.progress_plies = current_progress
+                    db.commit()
+
+                # Die bereits analysierte Stellung wird
+                # als Ausgangsbasis für den nächsten Zug verwendet.
+                before_info = after_info
+
+        # Erst nach erfolgreicher Analyse alle Ergebnisse speichern.
+        db.query(MoveAnalysis).filter(
+            MoveAnalysis.game_id == game_id
+        ).delete(
+            synchronize_session=False
+        )
+
+        db.add_all(result_rows)
+        db.flush()
+
+        move_ids_by_ply = {
+            row.ply: row.id for row in result_rows
+        }
+
+        for ply, candidates in tactical_by_ply.items():
+            for candidate in candidates:
+                db.add(TacticalFinding(
+                    move_analysis_id=move_ids_by_ply[ply],
+                    **candidate,
+                ))
+
+        game.status = "completed"
+        game.progress_plies = len(moves)
+        game.total_plies = len(moves)
+        game.analyzed_at = datetime.now(timezone.utc)
+
+        db.commit()
+
+        print(
+            f"Partie {game_id} erfolgreich analysiert. "
+            f"{len(result_rows)} Halbzüge."
+        )
+
+    except Exception as exc:
+        db.rollback()
+
+        failed_game = db.get(Game, game_id)
+
+        if failed_game is not None:
+            failed_game.status = "failed"
+            failed_game.analysis_error = str(exc)[:2000]
+            db.commit()
+
+        print(
+            f"Analyse von Partie {game_id} fehlgeschlagen: {exc}"
+        )
+
+        raise
+
+    finally:
+        db.close()

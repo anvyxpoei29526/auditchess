@@ -1,0 +1,1408 @@
+import io
+import json
+import os
+import re
+from datetime import datetime, timezone
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
+from contextlib import asynccontextmanager
+
+import chess
+import chess.engine
+import chess.pgn
+import psycopg
+
+from fastapi import (
+    FastAPI,
+    UploadFile,
+    File,
+    HTTPException,
+    Depends,
+)
+
+from pydantic import BaseModel, Field
+
+from fastapi.middleware.cors import CORSMiddleware
+
+from redis import Redis
+from rq import Queue
+
+from sqlalchemy.orm import Session
+
+from app.database import Base, engine, SessionLocal
+from app.models import Game, MoveAnalysis, TacticalFinding
+
+from sqlalchemy import text, func
+
+
+class PositionAnalysisRequest(BaseModel):
+    fen: str
+    limit_mode: str = Field(default="time", max_length=10)
+    seconds: float = Field(default=1.0, ge=0.1, le=30.0)
+    depth: int = Field(default=24, ge=1, le=60)
+    nodes: int = Field(default=1000000, ge=10000, le=100000000)
+    multipv: int = Field(default=3, ge=1, le=3)
+
+
+class ChessComImportRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=50)
+    count: int = Field(default=25, ge=1, le=100)
+
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    Base.metadata.create_all(bind=engine)
+
+    with engine.begin() as connection:
+        connection.execute(
+            text("""
+                ALTER TABLE move_analyses
+                ADD COLUMN IF NOT EXISTS classification
+                VARCHAR(20) NOT NULL DEFAULT 'unclassified'
+            """)
+        )
+
+        connection.execute(
+            text("""
+                UPDATE move_analyses
+                SET classification = CASE
+                    WHEN uci = best_move_uci THEN 'best'
+                    WHEN evaluation_loss_cp < 50 THEN 'good'
+                    WHEN evaluation_loss_cp < 100 THEN 'inaccuracy'
+                    WHEN evaluation_loss_cp < 200 THEN 'mistake'
+                    ELSE 'blunder'
+                END
+                WHERE classification = 'unclassified'
+            """)
+        )
+
+    with engine.begin() as connection:
+        connection.execute(text("""
+            ALTER TABLE move_analyses
+            ADD COLUMN IF NOT EXISTS opponent_best_move_san VARCHAR(20)
+        """))
+
+        connection.execute(text("""
+            ALTER TABLE move_analyses
+            ADD COLUMN IF NOT EXISTS opponent_best_move_uci VARCHAR(20)
+        """))
+
+        connection.execute(text("""
+            ALTER TABLE move_analyses
+            ADD COLUMN IF NOT EXISTS opponent_pv_san TEXT
+        """))
+
+    # Felder für die Chess.com-Synchronisation älterer Datenbanken.
+    with engine.begin() as connection:
+        connection.execute(text("""
+            ALTER TABLE games
+            ADD COLUMN IF NOT EXISTS source VARCHAR(30)
+        """))
+        connection.execute(text("""
+            ALTER TABLE games
+            ADD COLUMN IF NOT EXISTS source_username VARCHAR(80)
+        """))
+        connection.execute(text("""
+            ALTER TABLE games
+            ADD COLUMN IF NOT EXISTS external_id VARCHAR(120)
+        """))
+        connection.execute(text("""
+            ALTER TABLE games
+            ADD COLUMN IF NOT EXISTS external_end_time INTEGER
+        """))
+        connection.execute(text("""
+            CREATE INDEX IF NOT EXISTS ix_games_source_username
+            ON games (source_username)
+        """))
+        connection.execute(text("""
+            CREATE INDEX IF NOT EXISTS ix_games_external_end_time
+            ON games (external_end_time)
+        """))
+        connection.execute(text("""
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_games_external_id
+            ON games (external_id)
+            WHERE external_id IS NOT NULL
+        """))
+
+    yield
+
+
+app = FastAPI(
+    title="AuditChess API",
+    description="Lokale Schachanalyse mit Stockfish",
+    version="0.2.0",
+    lifespan=lifespan,
+)
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+def get_db():
+    db = SessionLocal()
+
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def get_queue():
+    connection = Redis.from_url(
+        os.getenv("REDIS_URL", "redis://redis:6379/0")
+    )
+
+    return Queue(
+        "analysis",
+        connection=connection,
+    )
+
+
+def game_summary(game: Game):
+    return {
+        "id": game.id,
+        "white": game.white,
+        "black": game.black,
+        "result": game.result,
+        "event": game.event,
+        "game_date": game.game_date,
+        "eco": game.eco,
+        "opening": game.opening,
+        "status": game.status,
+        "progress_plies": game.progress_plies,
+        "total_plies": game.total_plies,
+        "analysis_error": game.analysis_error,
+        "source": game.source,
+        "source_username": game.source_username,
+        "created_at": game.created_at.isoformat(),
+    }
+
+
+@app.get("/")
+def root():
+    return {
+        "application": "AuditChess",
+        "status": "running",
+        "version": "0.2.0",
+    }
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
+@app.get("/health/dependencies")
+def dependency_health():
+    results = {}
+
+    try:
+        with psycopg.connect(
+            os.environ["DATABASE_URL"],
+            connect_timeout=3,
+        ) as connection:
+            connection.execute("SELECT 1")
+
+        results["postgres"] = "ok"
+
+    except Exception:
+        results["postgres"] = "error"
+
+    try:
+        client = Redis.from_url(
+            os.getenv("REDIS_URL", "redis://redis:6379/0"),
+            socket_connect_timeout=3,
+        )
+
+        client.ping()
+        client.close()
+
+        results["redis"] = "ok"
+
+    except Exception:
+        results["redis"] = "error"
+
+    if any(value != "ok" for value in results.values()):
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "status": "degraded",
+                "dependencies": results,
+            },
+        )
+
+    return {
+        "status": "ok",
+        "dependencies": results,
+    }
+
+
+@app.post("/api/games/import")
+async def import_game(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    filename = (file.filename or "").lower()
+
+    if not filename.endswith(".pgn"):
+        raise HTTPException(
+            status_code=400,
+            detail="Bitte eine Datei mit der Endung .pgn hochladen.",
+        )
+
+    raw_data = await file.read(3_000_001)
+
+    if len(raw_data) > 3_000_000:
+        raise HTTPException(
+            status_code=413,
+            detail="Die PGN-Datei darf maximal 3 MB groß sein.",
+        )
+
+    try:
+        pgn_text = raw_data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise HTTPException(
+            status_code=400,
+            detail="Die PGN-Datei muss UTF-8-kodiert sein.",
+        )
+
+    MAX_GAMES_PER_UPLOAD = 100
+
+    pgn_stream = io.StringIO(pgn_text)
+    parsed_games = []
+    rejected_games = []
+    game_number = 0
+
+    # Alle Partien zunächst einlesen und prüfen.
+    # Erst danach werden Datenbankeinträge angelegt.
+    while True:
+        try:
+            parsed_game = chess.pgn.read_game(pgn_stream)
+        except Exception as exc:
+            rejected_games.append({
+                "game_number": game_number + 1,
+                "reason": f"PGN-Parserfehler: {str(exc)[:500]}",
+            })
+            break
+
+        if parsed_game is None:
+            break
+
+        game_number += 1
+
+        if game_number > MAX_GAMES_PER_UPLOAD:
+            raise HTTPException(
+                status_code=413,
+                detail=(
+                    f"Eine Datei darf höchstens "
+                    f"{MAX_GAMES_PER_UPLOAD} Partien enthalten."
+                ),
+            )
+
+        if parsed_game.errors:
+            rejected_games.append({
+                "game_number": game_number,
+                "reason": "; ".join(
+                    str(error) for error in parsed_game.errors
+                )[:1000],
+            })
+            continue
+
+        moves = list(parsed_game.mainline_moves())
+
+        if not moves:
+            rejected_games.append({
+                "game_number": game_number,
+                "reason": "Die Partie enthält keine Züge.",
+            })
+            continue
+
+        headers = parsed_game.headers
+
+        result = headers.get("Result", "*")
+        if result not in ["1-0", "0-1", "1/2-1/2", "*"]:
+            result = "*"
+
+        exporter = chess.pgn.StringExporter(
+            headers=True,
+            variations=True,
+            comments=True,
+            columns=80,
+        )
+
+        game_pgn = parsed_game.accept(exporter)
+
+        parsed_games.append({
+            "game_number": game_number,
+            "white": headers.get("White") or "Unknown",
+            "black": headers.get("Black") or "Unknown",
+            "result": result,
+            "event": headers.get("Event"),
+            "game_date": headers.get("Date"),
+            "eco": headers.get("ECO"),
+            "opening": headers.get("Opening"),
+            "pgn_text": game_pgn,
+            "total_plies": len(moves),
+        })
+
+    if game_number == 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Keine gültige Schachpartie in der Datei gefunden.",
+        )
+
+    if not parsed_games:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "message": "Keine analysierbare Partie gefunden.",
+                "rejected_games": rejected_games,
+            },
+        )
+
+    # Redis-Verbindung vorbereiten.
+    try:
+        queue = get_queue()
+        queue_error = None
+    except Exception as exc:
+        queue = None
+        queue_error = str(exc)
+
+    imported_games = []
+
+    for item in parsed_games:
+        game = Game(
+            white=item["white"],
+            black=item["black"],
+            result=item["result"],
+            event=item["event"],
+            game_date=item["game_date"],
+            eco=item["eco"],
+            opening=item["opening"],
+            pgn_text=item["pgn_text"],
+            status="queued",
+            total_plies=item["total_plies"],
+        )
+
+        # Jede Partie einzeln speichern.
+        try:
+            db.add(game)
+            db.commit()
+            db.refresh(game)
+        except Exception as exc:
+            db.rollback()
+
+            rejected_games.append({
+                "game_number": item["game_number"],
+                "reason": f"Datenbankfehler: {str(exc)[:500]}",
+            })
+            continue
+
+        game_id = game.id
+        job_id = None
+        enqueue_error = queue_error
+
+        # Für jede gespeicherte Partie einen eigenen Analyseauftrag anlegen.
+        if queue is not None:
+            try:
+                job = queue.enqueue(
+                    "app.services.analysis_service.analyze_game",
+                    game_id,
+                    job_timeout=3600,
+                )
+
+                job_id = job.id
+                game.analysis_job_id = job_id
+
+                db.commit()
+                db.refresh(game)
+
+            except Exception as exc:
+                db.rollback()
+                enqueue_error = str(exc)
+
+        # Falls der Auftrag nicht gestartet werden konnte,
+        # bleibt die Partie gespeichert und erhält den Status failed.
+        if enqueue_error is not None:
+            failure_message = (
+                "Analysejob konnte nicht gestartet werden: "
+                f"{enqueue_error}"
+            )
+
+            try:
+                stored_game = db.get(Game, game_id)
+
+                if stored_game is not None:
+                    stored_game.status = "failed"
+                    stored_game.analysis_error = failure_message
+                    db.commit()
+                    db.refresh(stored_game)
+                    game = stored_game
+
+            except Exception:
+                db.rollback()
+                game.status = "failed"
+                game.analysis_error = failure_message
+
+        imported_games.append({
+            **game_summary(game),
+            "job_id": job_id,
+        })
+
+    if not imported_games:
+        raise HTTPException(
+            status_code=500,
+            detail={
+                "message": "Keine Partie konnte gespeichert werden.",
+                "rejected_games": rejected_games,
+            },
+        )
+
+    started_count = sum(
+        1 for item in imported_games
+        if item["job_id"] is not None
+    )
+
+    failed_count = sum(
+        1 for item in imported_games
+        if item["status"] == "failed"
+    )
+
+    first_game = imported_games[0]
+
+    return {
+        **first_game,
+        "imported_count": len(imported_games),
+        "started_count": started_count,
+        "failed_count": failed_count,
+        "detected_count": game_number,
+        "rejected_games": rejected_games,
+        "message": (
+            f"{len(imported_games)} Partie(n) gespeichert; "
+            f"{started_count} Analyseauftrag/-aufträge gestartet."
+        ),
+        "games": imported_games,
+    }
+
+
+
+
+
+
+def normalize_chesscom_username(value: str) -> str:
+    username = value.strip()
+
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,25}", username):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Der Chess.com-Benutzername darf nur Buchstaben, "
+                "Ziffern, Bindestriche und Unterstriche enthalten."
+            ),
+        )
+
+    return username
+
+
+def fetch_chesscom_json(url: str) -> dict:
+    if not url.startswith("https://api.chess.com/"):
+        raise HTTPException(
+            status_code=502,
+            detail="Chess.com lieferte eine ungültige Archivadresse.",
+        )
+
+    request = Request(
+        url,
+        headers={
+            "User-Agent": "AuditChess/0.3 (independent chess analysis tool)",
+            "Accept": "application/json",
+        },
+    )
+
+    try:
+        with urlopen(request, timeout=25) as response:
+            raw = response.read(30_000_001)
+
+        if len(raw) > 30_000_000:
+            raise HTTPException(
+                status_code=502,
+                detail="Die Chess.com-Antwort überschreitet die Größenbegrenzung.",
+            )
+
+        return json.loads(raw.decode("utf-8"))
+
+    except HTTPError as exc:
+        if exc.code == 404:
+            raise HTTPException(
+                status_code=404,
+                detail="Chess.com-Benutzer oder Spielarchiv nicht gefunden.",
+            ) from exc
+
+        if exc.code == 429:
+            raise HTTPException(
+                status_code=429,
+                detail=(
+                    "Chess.com hat die Anfragen vorübergehend begrenzt. "
+                    "Bitte später erneut versuchen."
+                ),
+            ) from exc
+
+        raise HTTPException(
+            status_code=502,
+            detail=f"Chess.com meldet HTTP {exc.code}.",
+        ) from exc
+
+    except (URLError, TimeoutError, OSError) as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Chess.com ist derzeit nicht erreichbar: {exc}",
+        ) from exc
+
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Chess.com lieferte keine gültige JSON-Antwort.",
+        ) from exc
+
+
+def fetch_chesscom_archives(username: str) -> list[str]:
+    encoded = quote(username, safe="")
+    url = f"https://api.chess.com/pub/player/{encoded}/games/archives"
+    data = fetch_chesscom_json(url)
+
+    archives = data.get("archives", [])
+
+    if not isinstance(archives, list):
+        raise HTTPException(
+            status_code=502,
+            detail="Chess.com lieferte eine ungültige Archivliste.",
+        )
+
+    return archives
+
+
+def archive_month(archive_url: str) -> str | None:
+    match = re.search(r"/(\d{4})/(\d{2})$", archive_url)
+
+    if not match:
+        return None
+
+    return f"{match.group(1)}/{match.group(2)}"
+
+
+def fetch_recent_chesscom_games(
+    username: str,
+    count: int,
+) -> list[dict]:
+    archives = fetch_chesscom_archives(username)
+    found = []
+
+    # Die Archive werden vom jüngsten Monat rückwärts abgefragt.
+    # Es werden nur so viele Monate geladen, wie für X Partien nötig sind.
+    for archive_url in reversed(archives):
+        try:
+            archive_data = fetch_chesscom_json(archive_url)
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                continue
+            raise
+
+        games = archive_data.get("games", [])
+
+        if isinstance(games, list):
+            found.extend(
+                game
+                for game in games
+                if isinstance(game, dict) and game.get("pgn")
+            )
+
+        if len(found) >= count:
+            break
+
+    found.sort(
+        key=lambda item: int(item.get("end_time") or 0),
+        reverse=True,
+    )
+
+    return found[:count]
+
+
+def fetch_new_chesscom_games(
+    username: str,
+    last_end_time: int,
+    known_external_ids: set[str],
+) -> list[dict]:
+    archives = fetch_chesscom_archives(username)
+    last_month = datetime.fromtimestamp(
+        last_end_time,
+        timezone.utc,
+    ).strftime("%Y/%m")
+
+    found = []
+    seen_ids = set()
+
+    # Nur Monate ab dem Monat des letzten Imports werden abgefragt.
+    # Jede Anfrage erfolgt einzeln und nacheinander.
+    for archive_url in reversed(archives):
+        month = archive_month(archive_url)
+
+        if month is not None and month < last_month:
+            break
+
+        try:
+            archive_data = fetch_chesscom_json(archive_url)
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                continue
+            raise
+
+        games = archive_data.get("games", [])
+
+        if not isinstance(games, list):
+            continue
+
+        for game in games:
+            if not isinstance(game, dict) or not game.get("pgn"):
+                continue
+
+            try:
+                end_time = int(game.get("end_time") or 0)
+            except (TypeError, ValueError):
+                continue
+
+            external_id = str(
+                game.get("uuid") or game.get("url") or ""
+            )
+
+            if not external_id:
+                continue
+
+            if end_time < last_end_time:
+                continue
+
+            if external_id in known_external_ids or external_id in seen_ids:
+                continue
+
+            seen_ids.add(external_id)
+            found.append(game)
+
+    found.sort(
+        key=lambda item: int(item.get("end_time") or 0),
+        reverse=True,
+    )
+
+    return found
+
+
+def store_chesscom_games(
+    username: str,
+    remote_games: list[dict],
+    db: Session,
+) -> tuple[list[dict], list[dict], int, int]:
+    imported_games = []
+    rejected_games = []
+    started_count = 0
+    duplicate_count = 0
+
+    try:
+        queue = get_queue()
+        queue_error = None
+    except Exception as exc:
+        queue = None
+        queue_error = str(exc)
+
+    for index, remote in enumerate(remote_games, start=1):
+        external_id = str(
+            remote.get("uuid") or remote.get("url") or ""
+        )
+
+        if not external_id:
+            rejected_games.append({
+                "game_number": index,
+                "reason": "Chess.com lieferte keine eindeutige Spielkennung.",
+            })
+            continue
+
+        already_imported = (
+            db.query(Game.id)
+            .filter(Game.external_id == external_id)
+            .first()
+        )
+
+        if already_imported:
+            duplicate_count += 1
+            continue
+
+        pgn_text = remote.get("pgn")
+
+        if not isinstance(pgn_text, str) or not pgn_text.strip():
+            rejected_games.append({
+                "game_number": index,
+                "reason": "Die Partie enthält keine PGN-Daten.",
+            })
+            continue
+
+        try:
+            parsed_game = chess.pgn.read_game(io.StringIO(pgn_text))
+        except Exception as exc:
+            rejected_games.append({
+                "game_number": index,
+                "reason": f"PGN-Parserfehler: {str(exc)[:300]}",
+            })
+            continue
+
+        if parsed_game is None or parsed_game.errors:
+            rejected_games.append({
+                "game_number": index,
+                "reason": "Die Chess.com-PGN konnte nicht gelesen werden.",
+            })
+            continue
+
+        moves = list(parsed_game.mainline_moves())
+
+        if not moves:
+            rejected_games.append({
+                "game_number": index,
+                "reason": "Die Partie enthält keine Züge.",
+            })
+            continue
+
+        headers = parsed_game.headers
+        result = headers.get("Result", "*")
+
+        if result not in ["1-0", "0-1", "1/2-1/2", "*"]:
+            result = "*"
+
+        exporter = chess.pgn.StringExporter(
+            headers=True,
+            variations=True,
+            comments=True,
+            columns=80,
+        )
+
+        normalized_pgn = parsed_game.accept(exporter)
+
+        try:
+            external_end_time = int(remote.get("end_time") or 0)
+        except (TypeError, ValueError):
+            external_end_time = 0
+
+        game = Game(
+            white=headers.get("White") or "Unknown",
+            black=headers.get("Black") or "Unknown",
+            result=result,
+            event=headers.get("Event"),
+            game_date=headers.get("Date"),
+            eco=headers.get("ECO"),
+            opening=headers.get("Opening"),
+            pgn_text=normalized_pgn,
+            status="queued",
+            total_plies=len(moves),
+            source="chess.com",
+            source_username=username.lower(),
+            external_id=external_id,
+            external_end_time=external_end_time,
+        )
+
+        try:
+            db.add(game)
+            db.commit()
+            db.refresh(game)
+
+        except Exception as exc:
+            db.rollback()
+            rejected_games.append({
+                "game_number": index,
+                "reason": f"Datenbankfehler: {str(exc)[:300]}",
+            })
+            continue
+
+        job_id = None
+        enqueue_error = queue_error
+
+        if queue is not None:
+            try:
+                job = queue.enqueue(
+                    "app.services.analysis_service.analyze_game",
+                    game.id,
+                    job_timeout=3600,
+                )
+
+                job_id = job.id
+                game.analysis_job_id = job_id
+                db.commit()
+                db.refresh(game)
+                started_count += 1
+
+            except Exception as exc:
+                db.rollback()
+                enqueue_error = str(exc)
+
+        if enqueue_error is not None:
+            try:
+                stored_game = db.get(Game, game.id)
+
+                if stored_game is not None:
+                    stored_game.status = "failed"
+                    stored_game.analysis_error = (
+                        "Analysejob konnte nicht gestartet werden: "
+                        f"{enqueue_error}"
+                    )
+                    db.commit()
+                    db.refresh(stored_game)
+                    game = stored_game
+
+            except Exception:
+                db.rollback()
+
+        imported_games.append({
+            **game_summary(game),
+            "job_id": job_id,
+        })
+
+    return imported_games, rejected_games, started_count, duplicate_count
+
+
+@app.get("/api/chesscom/players")
+def get_chesscom_players(
+    db: Session = Depends(get_db),
+):
+    rows = (
+        db.query(Game.source_username)
+        .filter(
+            Game.source == "chess.com",
+            Game.source_username.isnot(None),
+        )
+        .distinct()
+        .all()
+    )
+
+    players = sorted(
+        {row[0] for row in rows if row[0]},
+        key=str.casefold,
+    )
+
+    return {"players": players}
+
+
+@app.get("/api/chesscom/status/{username}")
+def get_chesscom_status(
+    username: str,
+    db: Session = Depends(get_db),
+):
+    username = normalize_chesscom_username(username)
+
+    last_end_time = (
+        db.query(func.max(Game.external_end_time))
+        .filter(
+            Game.source == "chess.com",
+            func.lower(Game.source_username) == username.lower(),
+        )
+        .scalar()
+    )
+
+    return {
+        "username": username,
+        "initialized": last_end_time is not None,
+        "last_game_end_time": last_end_time,
+    }
+
+
+@app.post("/api/chesscom/import")
+def import_chesscom_games(
+    request: ChessComImportRequest,
+    db: Session = Depends(get_db),
+):
+    username = normalize_chesscom_username(request.username)
+
+    existing = (
+        db.query(Game.id)
+        .filter(
+            Game.source == "chess.com",
+            func.lower(Game.source_username) == username.lower(),
+        )
+        .first()
+    )
+
+    if existing:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Für diesen Spieler besteht bereits ein Erstimport. "
+                "Bitte verwende «Neue Partien aktualisieren»."
+            ),
+        )
+
+    remote_games = fetch_recent_chesscom_games(
+        username,
+        request.count,
+    )
+
+    if not remote_games:
+        raise HTTPException(
+            status_code=404,
+            detail="Für diesen Spieler wurden keine PGN-Partien gefunden.",
+        )
+
+    imported, rejected, started, duplicates = store_chesscom_games(
+        username,
+        remote_games,
+        db,
+    )
+
+    if not imported:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "message": "Keine Partie konnte importiert werden.",
+                "rejected_games": rejected,
+            },
+        )
+
+    return {
+        "username": username,
+        "imported_count": len(imported),
+        "started_count": started,
+        "duplicate_count": duplicates,
+        "rejected_games": rejected,
+        "games": imported,
+        "message": (
+            f"{len(imported)} der letzten {request.count} Partien "
+            f"importiert; {started} Analyseaufträge gestartet."
+        ),
+    }
+
+
+@app.post("/api/chesscom/refresh")
+def refresh_chesscom_games(
+    request: ChessComImportRequest,
+    db: Session = Depends(get_db),
+):
+    username = normalize_chesscom_username(request.username)
+
+    last_end_time = (
+        db.query(func.max(Game.external_end_time))
+        .filter(
+            Game.source == "chess.com",
+            func.lower(Game.source_username) == username.lower(),
+        )
+        .scalar()
+    )
+
+    if last_end_time is None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Für diesen Spieler gibt es noch keinen Erstimport. "
+                "Lade zuerst die letzten Partien herunter."
+            ),
+        )
+
+    known_rows = (
+        db.query(Game.external_id)
+        .filter(
+            Game.source == "chess.com",
+            func.lower(Game.source_username) == username.lower(),
+            Game.external_id.isnot(None),
+        )
+        .all()
+    )
+
+    known_external_ids = {
+        row[0] for row in known_rows if row[0]
+    }
+
+    remote_games = fetch_new_chesscom_games(
+        username,
+        int(last_end_time),
+        known_external_ids,
+    )
+
+    if not remote_games:
+        return {
+            "username": username,
+            "imported_count": 0,
+            "started_count": 0,
+            "duplicate_count": 0,
+            "rejected_games": [],
+            "games": [],
+            "message": "Keine neuen Partien gefunden.",
+        }
+
+    imported, rejected, started, duplicates = store_chesscom_games(
+        username,
+        remote_games,
+        db,
+    )
+
+    return {
+        "username": username,
+        "imported_count": len(imported),
+        "started_count": started,
+        "duplicate_count": duplicates,
+        "rejected_games": rejected,
+        "games": imported,
+        "message": (
+            f"{len(imported)} neue Partie(n) importiert; "
+            f"{started} Analyseaufträge gestartet."
+            if imported
+            else "Keine neuen Partien importiert."
+        ),
+    }
+
+
+
+@app.get("/api/games")
+def get_games(
+    db: Session = Depends(get_db),
+):
+    games = (
+        db.query(Game)
+        .order_by(Game.created_at.desc())
+        .limit(100)
+        .all()
+    )
+
+    return [
+        game_summary(game)
+        for game in games
+    ]
+
+
+@app.post("/api/analyze/position")
+def analyze_position(request: PositionAnalysisRequest):
+    """
+    Analysiert eine beliebige legale Stellung mit Stockfish.
+    Es werden keinerlei Partiedaten in der Datenbank verändert.
+    """
+    try:
+        board = chess.Board(request.fen)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="Die übermittelte FEN-Stellung ist ungültig.",
+        ) from exc
+
+    if not board.is_valid():
+        raise HTTPException(
+            status_code=422,
+            detail="Die FEN-Stellung ist keine gültige Schachstellung.",
+        )
+
+    engine_path = os.getenv(
+        "STOCKFISH_PATH",
+        "/usr/local/bin/stockfish",
+    )
+    engine_workdir = os.getenv(
+        "STOCKFISH_WORKDIR",
+        "/opt/stockfish",
+    )
+    threads = max(1, int(os.getenv("STOCKFISH_THREADS", "6")))
+    hash_mb = max(16, int(os.getenv("STOCKFISH_HASH_MB", "512")))
+
+    try:
+        with chess.engine.SimpleEngine.popen_uci(
+            engine_path,
+            timeout=120,
+            cwd=engine_workdir,
+        ) as stockfish:
+            stockfish.configure({
+                "Threads": threads,
+                "Hash": hash_mb,
+            })
+
+            if request.limit_mode == "depth":
+                search_limit = chess.engine.Limit(
+                    depth=request.depth
+                )
+            elif request.limit_mode == "nodes":
+                search_limit = chess.engine.Limit(
+                    nodes=request.nodes
+                )
+            else:
+                search_limit = chess.engine.Limit(
+                    time=request.seconds
+                )
+
+            infos = stockfish.analyse(
+                board,
+                search_limit,
+                multipv=request.multipv,
+            )
+
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Stockfish konnte die Stellung nicht analysieren: {exc}",
+        ) from exc
+
+    if isinstance(infos, dict):
+        infos = [infos]
+
+    lines = []
+
+    for rank, info in enumerate(infos, start=1):
+        score = info.get("score")
+
+        if score is None:
+            continue
+
+        score_white = score.pov(chess.WHITE)
+        evaluation_cp_white = score_white.score()
+        mate_white = score_white.mate()
+
+        principal_variation = info.get("pv", [])
+        pv_board = board.copy()
+        pv_san = []
+
+        for pv_move in principal_variation:
+            try:
+                pv_san.append(pv_board.san(pv_move))
+                pv_board.push(pv_move)
+            except (ValueError, AssertionError):
+                break
+
+        best_move = principal_variation[0] if principal_variation else None
+
+        best_move_san = (
+            board.san(best_move)
+            if best_move is not None
+            else None
+        )
+        best_move_uci = (
+            best_move.uci()
+            if best_move is not None
+            else None
+        )
+
+        lines.append({
+            "rank": rank,
+            "evaluation_cp_white": evaluation_cp_white,
+            "mate_white": mate_white,
+            "best_move_san": best_move_san,
+            "best_move_uci": best_move_uci,
+            "pv_san": " ".join(pv_san) if pv_san else None,
+            "depth": info.get("depth"),
+            "nodes": info.get("nodes"),
+        })
+
+    primary = lines[0] if lines else {
+        "evaluation_cp_white": None,
+        "mate_white": None,
+        "best_move_san": None,
+        "best_move_uci": None,
+        "pv_san": None,
+        "depth": None,
+        "nodes": None,
+    }
+
+    return {
+        "fen": board.fen(),
+        **primary,
+        "lines": lines,
+    }
+
+
+
+@app.get("/api/games/{game_id}")
+def get_game(
+    game_id: int,
+    db: Session = Depends(get_db),
+):
+    game = db.get(Game, game_id)
+
+    if game is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Partie nicht gefunden.",
+        )
+
+    moves = (
+        db.query(MoveAnalysis)
+        .filter(MoveAnalysis.game_id == game_id)
+        .order_by(MoveAnalysis.ply)
+        .all()
+    )
+
+    findings_by_move = {}
+
+    if moves:
+        findings = (
+            db.query(TacticalFinding)
+            .filter(
+                TacticalFinding.move_analysis_id.in_(
+                    [move.id for move in moves]
+                )
+            )
+            .all()
+        )
+
+        for finding in findings:
+            findings_by_move.setdefault(
+                finding.move_analysis_id, []
+            ).append({
+                "id": finding.id,
+                "motif": finding.motif,
+                "reply_move_san": finding.reply_move_san,
+                "attacker_square": finding.attacker_square,
+                "target_squares": (
+                    finding.target_squares.split(",")
+                    if finding.target_squares else []
+                ),
+                "confidence": finding.confidence,
+                "description": finding.description,
+            })
+
+    return {
+        **game_summary(game),
+        "move_count": len(moves),
+        "moves": [
+            {
+                "id": move.id,
+                "ply": move.ply,
+                "move_number": move.move_number,
+                "color": move.color,
+                "san": move.san,
+                "uci": move.uci,
+                "fen_before": move.fen_before,
+                "fen_after": move.fen_after,
+                "best_move_san": move.best_move_san,
+                "best_move_uci": move.best_move_uci,
+                "evaluation_before_cp": move.evaluation_before_cp,
+                "evaluation_after_cp": move.evaluation_after_cp,
+                "mate_before_white": move.mate_before_white,
+                "mate_after_white": move.mate_after_white,
+                "evaluation_loss_cp": move.evaluation_loss_cp,
+		"classification": move.classification,
+                "depth": move.depth,
+                "nodes": move.nodes,
+                "pv_san": move.pv_san,
+                "opponent_best_move_san": move.opponent_best_move_san,
+                "opponent_best_move_uci": move.opponent_best_move_uci,
+                "opponent_pv_san": move.opponent_pv_san,
+                "tactical_findings": findings_by_move.get(move.id, []),
+            }
+            for move in moves
+        ],
+    }
+
+
+
+
+
+@app.get("/api/players")
+def get_player_suggestions(
+    query: str | None = None,
+    limit: int = 8,
+    db: Session = Depends(get_db),
+):
+    """
+    Liefert Spielernamen aus importierten Partien,
+    zusammen mit der Anzahl ihrer Partien.
+    """
+
+    limit = max(1, min(limit, 50))
+    search = (query or "").strip().casefold()
+
+    games = (
+        db.query(Game)
+        .order_by(Game.created_at.desc())
+        .all()
+    )
+
+    grouped = {}
+
+    for game in games:
+        # Eine Partie darf einen Spieler nicht doppelt zählen.
+        names = {
+            (game.white or "").strip(),
+            (game.black or "").strip(),
+        }
+
+        for name in names:
+            if not name or name.casefold() == "unknown":
+                continue
+
+            key = name.casefold()
+
+            if key not in grouped:
+                grouped[key] = {
+                    "name": name,
+                    "games_count": 0,
+                    "completed_games": 0,
+                    "last_imported": None,
+                }
+
+            entry = grouped[key]
+            entry["games_count"] += 1
+
+            if game.status == "completed":
+                entry["completed_games"] += 1
+
+            if game.created_at:
+                timestamp = game.created_at.isoformat()
+                current = entry["last_imported"]
+
+                if current is None or timestamp > current:
+                    entry["last_imported"] = timestamp
+
+    players = list(grouped.values())
+
+    if search:
+        players = [
+            player for player in players
+            if search in player["name"].casefold()
+        ]
+
+    players.sort(
+        key=lambda player: (
+            -player["games_count"],
+            player["name"].casefold(),
+        )
+    )
+
+    total_matches = len(players)
+
+    return {
+        "players": players[:limit],
+        "total_matches": total_matches,
+        "query": query or "",
+    }
+
+
+
+@app.get("/api/players/intelligence")
+def get_player_intelligence(
+    name: str,
+    db: Session = Depends(get_db),
+):
+    from app.services.player_analysis_service import (
+        build_player_intelligence,
+    )
+
+    if not name.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="Bitte einen Spielernamen angeben.",
+        )
+
+    result = build_player_intelligence(db, name)
+
+    if result is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Spieler '{name}' wurde in keiner Partie gefunden.",
+        )
+
+    return result
