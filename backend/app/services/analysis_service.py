@@ -340,6 +340,7 @@ def analyze_game(game_id: int) -> None:
                     after_cp=after_cp,
                     before_fen=fen_before,
                     mover_is_white=(mover == chess.WHITE),
+                    before_info=before_info,
                     after_info=after_info,
                     engine=engine,
 ),
