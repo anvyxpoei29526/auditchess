@@ -529,6 +529,7 @@ function moveIconFile(classification: string | null): string | null {
 export default function Home() {
   const [games, setGames] = useState<Game[]>([]);
   const [visibleGamesCount, setVisibleGamesCount] = useState(10);
+  const [showImportTools, setShowImportTools] = useState(false);
   const [selectedGameId, setSelectedGameId] = useState<number | null>(null);
   const [selectedGame, setSelectedGame] = useState<GameDetail | null>(null);
   const [selectedPly, setSelectedPly] = useState(0);
@@ -1340,17 +1341,26 @@ export default function Home() {
 
           <aside className="space-y-5">
 
-            <div className="rounded-2xl border border-slate-800 bg-[#111b2b] p-5">
-              <h2 className="text-lg font-semibold">
-                Chess.com-Partien laden
-              </h2>
+            <div className="rounded-2xl border border-slate-800 bg-[#111b2b] p-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-semibold">Partien importieren</h2>
+                  <p className="text-[11px] text-slate-500">Chess.com oder PGN-Datei</p>
+                </div>
+                <button
+                  type="button"
+                  aria-expanded={showImportTools}
+                  aria-controls="game-import-options"
+                  onClick={() => setShowImportTools((visible) => !visible)}
+                  className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-medium text-slate-300 transition hover:bg-slate-800"
+                >
+                  {showImportTools ? "Einklappen" : "Import öffnen"}
+                </button>
+              </div>
 
-              <p className="mt-2 text-sm text-slate-400">
-                Gib Deinen Chess.com-Benutzernamen ein, um Deine jüngsten
-                öffentlichen Partien zu importieren.
-              </p>
-
-              <div className="mt-4 space-y-3">
+              {showImportTools && (
+                <div id="game-import-options" className="mt-3 border-t border-slate-800 pt-3">
+              <div className="space-y-3">
                 <div>
                   <label
                     htmlFor="chesscom-username"
@@ -1479,6 +1489,8 @@ export default function Home() {
                 AuditChess ist ein unabhängiges Projekt und weder mit Chess.com
                 verbunden noch von Chess.com unterstützt.
               </p>
+                </div>
+              )}
             </div>
 
             <div className="rounded-2xl border border-slate-800 bg-[#111b2b] p-5">
