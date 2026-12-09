@@ -30,7 +30,7 @@ class FakeEngine:
             },
             {
                 "pv": [chess.Move.from_uci("e1d1")],
-                "score": FakeScore(-20),
+                "score": FakeScore(-100),
             },
         ]
 
@@ -84,7 +84,7 @@ class MoveClassificationTests(unittest.TestCase):
             (-40, "good"),
             (-70, "inaccuracy"),
             (-150, "mistake"),
-            (-300, "blunder"),
+            (-300, "mistake"),
         ]
 
         for after_cp, expected in cases:
@@ -99,6 +99,16 @@ class MoveClassificationTests(unittest.TestCase):
                 )
 
                 self.assertEqual(result, expected)
+
+    def test_large_fallback_loss_without_position_proof_is_not_blunder(self):
+        result = classify_move(
+            loss_cp=300,
+            played_move="a2a3",
+            best_move="b2b3",
+            book_dir=self.book_dir,
+        )
+
+        self.assertEqual(result, "mistake")
 
     def test_missed_winning_chance_for_white(self):
         result = classify_move(
@@ -125,6 +135,29 @@ class MoveClassificationTests(unittest.TestCase):
 
         self.assertEqual(result, "miss")
 
+    def test_material_loss_in_engine_line_confirms_blunder(self):
+        fen = "7r/4k3/8/8/8/8/P7/4K2R w - - 0 1"
+
+        result = classify_move(
+            loss_cp=300,
+            played_move="a2a3",
+            best_move="h1h2",
+            before_cp=0,
+            after_cp=-300,
+            before_fen=fen,
+            after_info={
+                "pv": [
+                    chess.Move.from_uci("h8h1"),
+                    chess.Move.from_uci("e1f2"),
+                    chess.Move.from_uci("e7f6"),
+                    chess.Move.from_uci("f2g3"),
+                ]
+            },
+            book_dir=self.book_dir,
+        )
+
+        self.assertEqual(result, "blunder")
+
     def test_brilliant_sacrifice(self):
         fen = "3rk3/8/8/8/8/2N5/8/4K3 w - - 0 1"
 
@@ -136,7 +169,12 @@ class MoveClassificationTests(unittest.TestCase):
             after_cp=0,
             before_fen=fen,
             after_info={
-                "pv": [chess.Move.from_uci("d8d5")]
+                "pv": [
+                chess.Move.from_uci("d8d5"),
+                chess.Move.from_uci("e1f2"),
+                chess.Move.from_uci("e8f7"),
+                chess.Move.from_uci("f2g3"),
+            ]
             },
             book_dir=self.book_dir,
         )
