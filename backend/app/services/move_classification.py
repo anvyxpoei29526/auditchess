@@ -131,6 +131,71 @@ def _signed_cp(
     return int(cp) if mover_is_white else -int(cp)
 
 
+MATERIAL_VALUES = {
+    chess.PAWN: 100,
+    chess.KNIGHT: 320,
+    chess.BISHOP: 330,
+    chess.ROOK: 500,
+    chess.QUEEN: 900,
+}
+
+
+def _material_balance(board: chess.Board, color: chess.Color) -> int:
+    own_material = sum(
+        len(board.pieces(piece_type, color)) * value
+        for piece_type, value in MATERIAL_VALUES.items()
+    )
+    opponent_material = sum(
+        len(board.pieces(piece_type, not color)) * value
+        for piece_type, value in MATERIAL_VALUES.items()
+    )
+    return own_material - opponent_material
+
+
+def _pv_material_delta(
+    before_fen: str | None,
+    played_move: str,
+    after_info: dict | None,
+    *,
+    min_plies: int = 4,
+    max_plies: int = 12,
+) -> int | None:
+    """
+    Ermittelt den Materialsaldo nach dem gespielten Zug und der
+    Engine-Hauptvariante relativ zur Stellung vor dem Zug.
+    Kurze/abgebrochene Varianten gelten ausdrücklich als unklar.
+    """
+    if not before_fen or not isinstance(after_info, dict):
+        return None
+
+    try:
+        board = chess.Board(before_fen)
+        mover = board.turn
+        starting_balance = _material_balance(board, mover)
+        move = chess.Move.from_uci(played_move)
+
+        if move not in board.legal_moves:
+            return None
+
+        board.push(move)
+        pv = list(after_info.get("pv") or [])
+        applied_plies = 0
+
+        for reply in pv[:max_plies]:
+            if reply not in board.legal_moves:
+                break
+            board.push(reply)
+            applied_plies += 1
+
+        if applied_plies < min_plies:
+            return None
+
+        return _material_balance(board, mover) - starting_balance
+
+    except (ValueError, TypeError, IndexError):
+        return None
+
+
 def _is_brilliant_sacrifice(
     *,
     loss_cp: int,
@@ -142,40 +207,33 @@ def _is_brilliant_sacrifice(
     after_info: dict | None,
 ) -> bool:
     """
-    Konservative Brilliant-Heuristik:
-
-    - Bestzug oder höchstens 25 CP vom Bestzug entfernt.
-    - Eine wertvolle eigene Figur wird tatsächlich geopfert.
-    - Die beste gegnerische Variante nimmt diese Figur.
-    - Die Engine sieht dennoch ausreichende Kompensation.
+    Sehr strenge Brilliant-Heuristik:
+    Der Zug muss exakt der Bestzug sein, eine wertvolle Figur opfern,
+    vom Gegner in der Hauptvariante angenommen werden und trotz eines
+    nachweisbaren Materialdefizits ausreichende Kompensation behalten.
     """
-    if not before_fen or not after_info:
+    if not before_fen or not after_info or not best_move:
         return False
 
-    if not best_move:
-        return False
-
-    if played_move != best_move and loss_cp > 25:
+    if played_move != best_move or loss_cp > 15:
         return False
 
     if before_cp_for_mover is None or after_cp_for_mover is None:
         return False
 
-    if abs(before_cp_for_mover) > 400:
-        return False
-
-    if after_cp_for_mover < -50:
+    # Ausgeglichene oder leicht ungünstige Stellungen bevorzugen.
+    if abs(before_cp_for_mover) > 200 or after_cp_for_mover < -25:
         return False
 
     try:
         board = chess.Board(before_fen)
+        mover = board.turn
         move = chess.Move.from_uci(played_move)
 
         if move not in board.legal_moves:
             return False
 
         sacrificed_piece = board.piece_at(move.from_square)
-
         if sacrificed_piece is None:
             return False
 
@@ -187,35 +245,42 @@ def _is_brilliant_sacrifice(
         }:
             return False
 
-        board.push(move)
         target_square = move.to_square
-
-        pv = after_info.get("pv") or []
-
-        if not pv:
+        board.push(move)
+        pv = list(after_info.get("pv") or [])
+        if len(pv) < 4:
             return False
 
-        captured_in_best_line = False
+        captured_sacrifice = False
+        applied_plies = 0
 
-        for ply_index, reply in enumerate(pv):
+        for ply_index, reply in enumerate(pv[:12]):
             if reply not in board.legal_moves:
                 break
 
-            # Nur die gegnerischen Züge können das Opfer schlagen.
             if (
                 ply_index % 2 == 0
                 and board.is_capture(reply)
                 and reply.to_square == target_square
-                and board.piece_at(target_square) is not None
             ):
-                captured_in_best_line = True
-                break
+                target_piece = board.piece_at(target_square)
+                if target_piece is not None and target_piece.color == mover:
+                    captured_sacrifice = True
 
             board.push(reply)
+            applied_plies += 1
 
-        return captured_in_best_line
+        if not captured_sacrifice or applied_plies < 4:
+            return False
 
-    except Exception:
+        material_delta = _pv_material_delta(
+            before_fen,
+            played_move,
+            after_info,
+        )
+        return material_delta is not None and material_delta <= -200
+
+    except (ValueError, TypeError):
         return False
 
 
@@ -241,14 +306,14 @@ def _is_great_move(
         return False
 
     # Bereits völlig entschiedene Stellungen ausschließen.
-    if abs(before_cp_for_mover) > 400:
+    if abs(before_cp_for_mover) > 250:
         return False
 
     try:
         seconds = float(
-            os.getenv("STOCKFISH_GREAT_SECONDS", "0.08")
+            os.getenv("STOCKFISH_GREAT_SECONDS", "0.20")
         )
-        seconds = max(0.03, min(0.5, seconds))
+        seconds = max(0.10, min(0.5, seconds))
 
         board = chess.Board(before_fen)
 
@@ -283,7 +348,7 @@ def _is_great_move(
             return False
 
         # Eine klare Trennung zwischen bestem und zweitbestem Zug.
-        return first_cp - second_cp >= 120
+        return first_cp - second_cp >= 250
 
     except Exception:
         return False
@@ -395,6 +460,18 @@ def classify_move(
             return "inaccuracy"
 
         if probability_loss <= 20.0:
+            return "mistake"
+
+        # Ein großer Bewertungsverlust allein genügt nicht für einen
+        # Blunder: ohne konkret nachgewiesenen Materialverlust bleibt
+        # die Einstufung höchstens "mistake". Mattfälle wurden oben
+        # bereits gesondert behandelt.
+        material_delta = _pv_material_delta(
+            before_fen,
+            played_move,
+            after_info,
+        )
+        if material_delta is None or material_delta > -100:
             return "mistake"
 
         return "blunder"
