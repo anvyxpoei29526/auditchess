@@ -152,39 +152,30 @@ def _material_balance(board: chess.Board, color: chess.Color) -> int:
     return own_material - opponent_material
 
 
-def _pv_material_delta(
+def _pv_material_delta_from_moves(
     before_fen: str | None,
-    played_move: str,
-    after_info: dict | None,
+    pv: list[chess.Move] | None,
     *,
     min_plies: int = 4,
     max_plies: int = 12,
 ) -> int | None:
     """
-    Ermittelt den Materialsaldo nach dem gespielten Zug und der
-    Engine-Hauptvariante relativ zur Stellung vor dem Zug.
-    Kurze/abgebrochene Varianten gelten ausdrücklich als unklar.
+    Ermittelt den Materialsaldo nach einer vollständigen Hauptvariante,
+    relativ zur Ausgangsstellung und aus Sicht des ziehenden Spielers.
     """
-    if not before_fen or not isinstance(after_info, dict):
+    if not before_fen or not pv:
         return None
 
     try:
         board = chess.Board(before_fen)
         mover = board.turn
         starting_balance = _material_balance(board, mover)
-        move = chess.Move.from_uci(played_move)
-
-        if move not in board.legal_moves:
-            return None
-
-        board.push(move)
-        pv = list(after_info.get("pv") or [])
         applied_plies = 0
 
-        for reply in pv[:max_plies]:
-            if reply not in board.legal_moves:
+        for move in pv[:max_plies]:
+            if move not in board.legal_moves:
                 break
-            board.push(reply)
+            board.push(move)
             applied_plies += 1
 
         if applied_plies < min_plies:
@@ -194,6 +185,85 @@ def _pv_material_delta(
 
     except (ValueError, TypeError, IndexError):
         return None
+
+
+def _pv_material_delta(
+    before_fen: str | None,
+    played_move: str,
+    after_info: dict | None,
+    *,
+    min_plies: int = 4,
+    max_plies: int = 12,
+) -> int | None:
+    """Materialsaldo des tatsächlich gespielten Zuges samt Engine-Antworten."""
+    if not before_fen or not isinstance(after_info, dict):
+        return None
+
+    try:
+        played = chess.Move.from_uci(played_move)
+        pv = [played, *(after_info.get("pv") or [])]
+    except (ValueError, TypeError):
+        return None
+
+    return _pv_material_delta_from_moves(
+        before_fen,
+        pv,
+        min_plies=min_plies,
+        max_plies=max_plies,
+    )
+
+
+def _is_missed_material_gain(
+    *,
+    before_fen: str | None,
+    played_move: str,
+    best_move: str | None,
+    before_info: dict | None,
+    after_info: dict | None,
+    minimum_gain_cp: int = 100,
+    minimum_gap_cp: int = 150,
+) -> bool:
+    """
+    "Miss" gibt es nur, wenn die beste Engine-Variante mindestens einen
+    Bauern Nettomaterial gewinnt und die tatsächlich gespielte Variante
+    diesen Gewinn um mindestens 1,5 Bauern verpasst.
+    """
+    if (
+        not before_fen
+        or not best_move
+        or not isinstance(before_info, dict)
+        or not isinstance(after_info, dict)
+        or played_move == best_move
+    ):
+        return False
+
+    best_pv = list(before_info.get("pv") or [])
+    actual_pv = list(after_info.get("pv") or [])
+
+    if not best_pv or best_pv[0].uci() != best_move:
+        return False
+
+    try:
+        played = chess.Move.from_uci(played_move)
+    except (ValueError, TypeError):
+        return False
+
+    best_gain = _pv_material_delta_from_moves(
+        before_fen,
+        best_pv,
+    )
+    played_gain = _pv_material_delta_from_moves(
+        before_fen,
+        [played, *actual_pv],
+    )
+
+    if best_gain is None or played_gain is None:
+        return False
+
+    return (
+        best_gain >= minimum_gain_cp
+        and best_gain - played_gain >= minimum_gap_cp
+    )
 
 
 def _is_brilliant_sacrifice(
@@ -366,6 +436,7 @@ def classify_move(
     before_fen: str | None = None,
     mover_is_white: bool = True,
     after_info: dict | None = None,
+    before_info: dict | None = None,
     engine=None,
     book_dir: str | Path | None = None,
 ) -> str:
@@ -433,13 +504,13 @@ def classify_move(
     if after_mate is not None and after_mate > 0:
         return "good"
 
-    # 4. Miss: eine vorher gewonnene Stellung wird verspielt.
-    if (
-        before_pov is not None
-        and after_pov is not None
-        and before_pov >= 200
-        and after_pov <= 100
-        and loss_cp >= 100
+    # 4. Miss: eine konkrete Materialgewinn-Variante wird ausgelassen.
+    if _is_missed_material_gain(
+        before_fen=before_fen,
+        played_move=played_move,
+        best_move=best_move,
+        before_info=before_info,
+        after_info=after_info,
     ):
         return "miss"
 
