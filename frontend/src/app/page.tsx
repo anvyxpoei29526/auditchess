@@ -47,6 +47,8 @@ type Game = {
   created_at: string;
   source?: string | null;
   source_username?: string | null;
+  white_accuracy?: number | null;
+  black_accuracy?: number | null;
 };
 
 type TacticalFinding = {
@@ -526,6 +528,7 @@ function moveIconFile(classification: string | null): string | null {
 
 export default function Home() {
   const [games, setGames] = useState<Game[]>([]);
+  const [visibleGamesCount, setVisibleGamesCount] = useState(10);
   const [selectedGameId, setSelectedGameId] = useState<number | null>(null);
   const [selectedGame, setSelectedGame] = useState<GameDetail | null>(null);
   const [selectedPly, setSelectedPly] = useState(0);
@@ -791,14 +794,21 @@ export default function Home() {
         );
       }
 
+      const importedGames = Array.isArray(result.games) ? result.games : [];
+      const importedCount = Number(result.imported_count ?? importedGames.length ?? 1);
+      const startedCount = Number(result.started_count ?? 0);
+      const firstImportedGame = importedGames[0] ?? result;
+
+      await refreshGames();
+
       setSuccess(
-        `Partie #${result.id} wurde importiert. Analyse gestartet.`
+        `${importedCount} Partie(n) importiert; ${startedCount} Analyseauftrag/-aufträge gestartet.`
       );
 
       goToPly(0);
       setSelectedGame(null);
       setShowGameOverview(true);
-      setSelectedGameId(result.id);
+      setSelectedGameId(firstImportedGame.id ?? result.id);
 
       if (fileInput.current) {
         fileInput.current.value = "";
@@ -865,6 +875,7 @@ export default function Home() {
 
       if (Array.isArray(result.games) && result.games.length > 0) {
         goToPly(0);
+        setSelectedGame(null);
         setSelectedGameId(result.games[0].id);
       }
 
@@ -917,6 +928,11 @@ export default function Home() {
 
   const userColor = detectedUserColor ?? manualPlayerColor;
 
+  const whiteGameAccuracy = selectedGame?.white_accuracy ?? null;
+  const blackGameAccuracy = selectedGame?.black_accuracy ?? null;
+  const ownGameAccuracy =
+    userColor === "white" ? whiteGameAccuracy : blackGameAccuracy;
+
   const gameClassificationCounts = moves.reduce<Record<string, number>>(
     (counts, move) => {
       const category = move.classification || "unclassified";
@@ -929,16 +945,6 @@ export default function Home() {
   const classifiedGameMoves = moves.filter(
     (move) => move.classification !== "unclassified"
   ).length;
-
-  // Derselbe Best/Good-Anteil wie in der Spielerübersicht.
-  const accurateGameMoves =
-    (gameClassificationCounts.best ?? 0) +
-    (gameClassificationCounts.good ?? 0);
-
-  const gameAccuracy =
-    classifiedGameMoves > 0
-      ? (accurateGameMoves / classifiedGameMoves) * 100
-      : null;
 
   const selectedMove = selectedPly > 0
     ? moves[selectedPly - 1]
@@ -1390,7 +1396,7 @@ export default function Home() {
                     htmlFor="chesscom-count"
                     className="mb-1 block text-xs font-medium text-slate-400"
                   >
-                    Anzahl der jüngsten Partien beim Erstimport
+                    Anzahl der jüngsten Partien pro Import
                   </label>
 
                   <input
@@ -1417,7 +1423,9 @@ export default function Home() {
                 >
                   {chessComBusy === "import"
                     ? "Lade Partien ..."
-                    : `Letzte ${chessComCount} Partien herunterladen`}
+                    : chessComCanRefresh
+                      ? `Letzte ${chessComCount} Partien ergänzen`
+                      : `Letzte ${chessComCount} Partien herunterladen`}
                 </button>
 
                 <button
@@ -1437,9 +1445,10 @@ export default function Home() {
                 </button>
 
                 <p className="text-xs leading-5 text-slate-500">
-                  {chessComCanRefresh
-                    ? "Erstimport vorhanden. Aktualisieren lädt nur bislang unbekannte Partien."
-                    : "Aktualisieren wird erst nach einem erfolgreichen Erstimport für diesen Spieler freigeschaltet."}
+                  Du kannst die Anzahl später erhöhen und den Import erneut starten.
+                  Bereits gespeicherte Partien werden erkannt und übersprungen;
+                  fehlende Partien aus dem gewählten jüngsten Zeitraum werden ergänzt.
+                  „Neue Partien aktualisieren“ sucht dagegen nur nach neueren Partien.
                 </p>
               </div>
 
@@ -1500,7 +1509,7 @@ export default function Home() {
                   </p>
                 )}
 
-                {games.map((game) => (
+                {games.slice(0, visibleGamesCount).map((game) => (
                   <button
                     key={game.id}
                     onClick={() => selectGame(game.id)}
@@ -1526,8 +1535,56 @@ export default function Home() {
                     <div className="mt-1 text-xs text-slate-500">
                       {game.result} · {game.game_date ?? "Kein Datum"}
                     </div>
+
+                    <div className="mt-2 grid grid-cols-2 gap-2 text-[10px]">
+                      <div className="text-slate-500">
+                        Weiß:{" "}
+                        <strong className="text-emerald-300">
+                          {game.white_accuracy == null
+                            ? "–"
+                            : `${game.white_accuracy.toFixed(1)} %`}
+                        </strong>
+                      </div>
+                      <div className="text-slate-500">
+                        Schwarz:{" "}
+                        <strong className="text-emerald-300">
+                          {game.black_accuracy == null
+                            ? "–"
+                            : `${game.black_accuracy.toFixed(1)} %`}
+                        </strong>
+                      </div>
+                    </div>
                   </button>
                 ))}
+
+                {games.length > 10 && (
+                  <div className="flex items-center justify-between gap-3 pt-2">
+                    <span className="text-[10px] text-slate-500">
+                      {Math.min(visibleGamesCount, games.length)} von {games.length} Partien
+                    </span>
+                    {visibleGamesCount < games.length ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setVisibleGamesCount((count) =>
+                            Math.min(games.length, count + 10)
+                          )
+                        }
+                        className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-300 transition hover:bg-slate-800"
+                      >
+                        Weitere Partien anzeigen
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setVisibleGamesCount(10)}
+                        className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-300 transition hover:bg-slate-800"
+                      >
+                        Liste einklappen
+                      </button>
+                    )}
+                  </div>
+                )}
 
               </div>
             </div>
@@ -1569,11 +1626,11 @@ export default function Home() {
                       {selectedGame.event ?? "Schachpartie"} · {selectedGame.result}
                     </p>
 
-                    {gameAccuracy !== null && (
+                    {ownGameAccuracy !== null && (
                       <p className="mt-2 text-xs text-slate-400">
-                        Gesamt-Accuracy:
+                        Deine Accuracy:
                         <strong className="ml-1 text-emerald-400">
-                          {gameAccuracy.toFixed(1)} %
+                          {ownGameAccuracy.toFixed(1)} %
                         </strong>
                       </p>
                     )}
@@ -1664,15 +1721,26 @@ export default function Home() {
                       </button>
                     </div>
 
-                    <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                    <div className="mt-3 grid gap-2 sm:grid-cols-3">
                       <div className="rounded-lg border border-slate-800 bg-slate-900 p-3">
                         <div className="text-xs text-slate-500">
-                          Gesamt-Accuracy
+                          Weiß · {selectedGame.white}
                         </div>
                         <div className="mt-1 text-2xl font-bold text-emerald-400">
-                          {gameAccuracy === null
+                          {whiteGameAccuracy === null
                             ? "–"
-                            : `${gameAccuracy.toFixed(1)} %`}
+                            : `${whiteGameAccuracy.toFixed(1)} %`}
+                        </div>
+                      </div>
+
+                      <div className="rounded-lg border border-slate-800 bg-slate-900 p-3">
+                        <div className="text-xs text-slate-500">
+                          Schwarz · {selectedGame.black}
+                        </div>
+                        <div className="mt-1 text-2xl font-bold text-emerald-400">
+                          {blackGameAccuracy === null
+                            ? "–"
+                            : `${blackGameAccuracy.toFixed(1)} %`}
                         </div>
                       </div>
 
@@ -1766,7 +1834,7 @@ export default function Home() {
                           <Chessboard
                             options={{
                               position: boardFen,
-                              boardOrientation: "white",
+                              boardOrientation: userColor,
                               allowDragging: true,
                               showNotation: true,
                               onPieceDrop: handlePieceDrop,
