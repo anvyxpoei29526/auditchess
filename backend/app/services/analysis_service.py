@@ -8,6 +8,7 @@ import chess.pgn
 
 from app.database import SessionLocal
 from app.models import Game, MoveAnalysis, TacticalFinding
+from app.services.move_classification import classify_move as classify_move_with_context
 from app.services.tactical_analyzer import detect_tactical_motifs
 from app.services.tactical_verifier import verify_tactical_findings
 from app.services.tactical_advanced import (
@@ -18,41 +19,36 @@ from app.services.tactical_advanced import (
 
 
 
+
 def classify_move(
     loss_cp: int,
     played_move: str,
     best_move: str | None,
     before_mate: int | None = None,
     after_mate: int | None = None,
+    *,
+    before_cp: int | None = None,
+    after_cp: int | None = None,
+    before_fen: str | None = None,
+    mover_is_white: bool = True,
+    after_info: dict | None = None,
+    engine=None,
 ) -> str:
+    return classify_move_with_context(
+        loss_cp=loss_cp,
+        played_move=played_move,
+        best_move=best_move,
+        before_mate=before_mate,
+        after_mate=after_mate,
+        before_cp=before_cp,
+        after_cp=after_cp,
+        before_fen=before_fen,
+        mover_is_white=mover_is_white,
+        after_info=after_info,
+        engine=engine,
+    )
 
-    if best_move and played_move == best_move:
-        return "best"
 
-    if before_mate is not None and before_mate > 0:
-        if after_mate is None or after_mate <= 0:
-            return "missed_mate"
-        if after_mate > before_mate:
-            return "missed_mate"
-        return "good"
-
-    if before_mate is not None and before_mate < 0:
-        return "forced_loss"
-
-    if after_mate is not None and after_mate < 0:
-        return "blunder"
-
-    if after_mate is not None and after_mate > 0:
-        return "good"
-
-    if loss_cp < 50:
-        return "good"
-    if loss_cp < 100:
-        return "inaccuracy"
-    if loss_cp < 200:
-        return "mistake"
-
-    return "blunder"
 
 
 def score_in_white_cp(info: dict) -> int | None:
@@ -340,7 +336,13 @@ def analyze_game(game_id: int) -> None:
                         best_uci,
                         before_mate_for_mover,
                         after_mate_for_mover,
-                    ),
+                    before_cp=before_cp,
+                    after_cp=after_cp,
+                    before_fen=fen_before,
+                    mover_is_white=(mover == chess.WHITE),
+                    after_info=after_info,
+                    engine=engine,
+),
                     depth=before_info.get("depth"),
                     nodes=before_info.get("nodes"),
                     pv_san=pv_san,

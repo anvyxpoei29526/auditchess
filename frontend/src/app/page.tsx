@@ -157,12 +157,18 @@ function statusColor(status: string) {
 
 function classificationLabel(value: string) {
   const labels: Record<string, string> = {
+    book: "Eröffnungszug",
+    brilliant: "Brillanter Zug",
+    great: "Großartiger Zug",
     best: "Bester Zug",
+    excellent: "Ausgezeichneter Zug",
     good: "Guter Zug",
     inaccuracy: "Ungenauigkeit",
     mistake: "Fehler",
     blunder: "Patzer",
     missed_mate: "Matt verpasst",
+    miss: "Gewinnchance verpasst",
+    forced_loss: "Bereits verlorene Stellung",
     unclassified: "Noch nicht bewertet",
   };
 
@@ -176,6 +182,7 @@ type AnalysisMoveContext = {
   mateBeforeWhite: number | null;
   bestMoveUci: string | null;
 };
+
 
 function classifyLocalAnalysisMove(
   context: AnalysisMoveContext | null,
@@ -209,6 +216,18 @@ function classifyLocalAnalysisMove(
     return "missed_mate";
   }
 
+  if (beforeMateForMover !== null && beforeMateForMover < 0) {
+    return "forced_loss";
+  }
+
+  if (afterMateForMover !== null && afterMateForMover < 0) {
+    return "blunder";
+  }
+
+  if (afterMateForMover !== null && afterMateForMover > 0) {
+    return "good";
+  }
+
   if (
     context.evaluationBeforeCp === null ||
     after.evaluation_cp_white === null
@@ -217,12 +236,28 @@ function classifyLocalAnalysisMove(
   }
 
   const sign = context.mover === "w" ? 1 : -1;
-  const lossCp =
-    (context.evaluationBeforeCp - after.evaluation_cp_white) * sign;
+  const beforeCp = context.evaluationBeforeCp * sign;
+  const afterCp = after.evaluation_cp_white * sign;
+  const lossCp = Math.max(0, beforeCp - afterCp);
 
-  if (lossCp <= 10) return "good";
-  if (lossCp <= 50) return "inaccuracy";
-  if (lossCp <= 100) return "mistake";
+  if (beforeCp >= 200 && afterCp <= 100 && lossCp >= 100) {
+    return "miss";
+  }
+
+  const toWinPercent = (cp: number) => {
+    const bounded = Math.max(-3000, Math.min(3000, cp));
+    return 100 / (1 + Math.exp(-0.00368208 * bounded));
+  };
+
+  const probabilityLoss = Math.max(
+    0,
+    toWinPercent(beforeCp) - toWinPercent(afterCp)
+  );
+
+  if (probabilityLoss <= 1) return "excellent";
+  if (probabilityLoss <= 5) return "good";
+  if (probabilityLoss <= 10) return "inaccuracy";
+  if (probabilityLoss <= 20) return "mistake";
   return "blunder";
 }
 
@@ -481,6 +516,7 @@ const MOVE_ICON_FILES: Record<string, string> = {
   blunder: "blunder",
   missed_mate: "miss",
   forced_loss: "miss",
+  miss: "miss",
 };
 
 function moveIconFile(classification: string | null): string | null {

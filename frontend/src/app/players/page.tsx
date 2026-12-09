@@ -66,6 +66,11 @@ type PlayerIntelligence = {
     mistakes: number;
     blunders: number;
     missed_mates: number;
+    book_moves: number;
+    brilliant_moves: number;
+    great_moves: number;
+    excellent_moves: number;
+    miss_moves: number;
   }[];
   notes: string[];
 };
@@ -78,7 +83,12 @@ type PlayerSuggestion = {
 };
 
 const QUALITY_LABELS: Record<string, string> = {
+  book: "Eröffnungszug",
+  brilliant: "Brillanter Zug",
+  great: "Großartiger Zug",
   best: "Bester Zug",
+  excellent: "Ausgezeichneter Zug",
+  miss: "Gewinnchance verpasst",
   good: "Guter Zug",
   inaccuracy: "Ungenauigkeit",
   mistake: "Fehler",
@@ -89,7 +99,12 @@ const QUALITY_LABELS: Record<string, string> = {
 };
 
 const QUALITY_COLORS: Record<string, string> = {
+  book: "bg-sky-500",
+  brilliant: "bg-cyan-400",
+  great: "bg-blue-400",
   best: "bg-emerald-500",
+  excellent: "bg-emerald-400",
+  miss: "bg-fuchsia-500",
   good: "bg-green-400",
   inaccuracy: "bg-yellow-400",
   mistake: "bg-orange-400",
@@ -810,6 +825,11 @@ export default function PlayersPage() {
                         <span>{game.mistakes} Fehler</span>
                         <span>{game.blunders} Patzer</span>
                         <span>{game.missed_mates} verpasste Matts</span>
+                        <span>{game.book_moves} Buchzüge</span>
+                        <span>{game.brilliant_moves} brillante</span>
+                        <span>{game.great_moves} großartige</span>
+                        <span>{game.excellent_moves} ausgezeichnete</span>
+                        <span>{game.miss_moves} Misses</span>
                       </div>
                     </div>
                   ))}

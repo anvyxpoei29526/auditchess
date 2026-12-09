@@ -6,11 +6,16 @@ from app.models import Game, MoveAnalysis, TacticalFinding
 
 
 CLASSIFICATIONS = [
+    "book",
+    "brilliant",
+    "great",
     "best",
+    "excellent",
     "good",
     "inaccuracy",
     "mistake",
     "blunder",
+    "miss",
     "missed_mate",
     "forced_loss",
     "unclassified",
@@ -20,6 +25,7 @@ ERROR_CLASSIFICATIONS = {
     "inaccuracy",
     "mistake",
     "blunder",
+    "miss",
     "missed_mate",
 }
 
@@ -120,6 +126,10 @@ def build_player_intelligence(
         for category, count in classification_counts.items()
         if category != "unclassified"
     )
+    quality_moves = max(
+        0, classified_moves - classification_counts.get('book', 0)
+    )
+
 
     error_moves = sum(
         classification_counts.get(category, 0)
@@ -127,18 +137,24 @@ def build_player_intelligence(
     )
 
     best_or_good_moves = (
-        classification_counts.get("best", 0)
-        + classification_counts.get("good", 0)
+        sum(
+        classification_counts.get(category, 0)
+        for category in (
+            "brilliant",
+            "great",
+            "best",
+            "excellent",
+            "good",
+        )
+    )
     )
 
     error_rate = (
-        round(error_moves / classified_moves * 100, 1)
-        if classified_moves else None
+        round(error_moves / quality_moves * 100, 1) if quality_moves else None
     )
 
     best_or_good_rate = (
-        round(best_or_good_moves / classified_moves * 100, 1)
-        if classified_moves else None
+        round(best_or_good_moves / quality_moves * 100, 1) if quality_moves else None
     )
 
     classification_percentages = {
@@ -278,6 +294,10 @@ def build_player_intelligence(
             for category, count in counts.items()
             if category != "unclassified"
         )
+        game_quality_moves = max(
+            0, game_classified - counts.get('book', 0)
+        )
+
 
         game_errors = sum(
             counts.get(category, 0)
@@ -285,8 +305,7 @@ def build_player_intelligence(
         )
 
         game_error_rate = (
-            round(game_errors / game_classified * 100, 1)
-            if game_classified else None
+            round(game_errors / game_quality_moves * 100, 1) if game_quality_moves else None
         )
 
         sides = game_sides.get(game.id, [])
@@ -319,6 +338,11 @@ def build_player_intelligence(
             "mistakes": counts.get("mistake", 0),
             "blunders": counts.get("blunder", 0),
             "missed_mates": counts.get("missed_mate", 0),
+            "book_moves": counts.get("book", 0),
+            "brilliant_moves": counts.get("brilliant", 0),
+            "great_moves": counts.get("great", 0),
+            "excellent_moves": counts.get("excellent", 0),
+            "miss_moves": counts.get("miss", 0),
         })
 
     status_counts = Counter(
@@ -365,7 +389,9 @@ def build_player_intelligence(
         "game_trend": game_trend,
         "notes": [
             "Die Leistungsstatistik berücksichtigt nur abgeschlossene Partien.",
-            "Die Fehlerquote zählt Ungenauigkeiten, Fehler, Patzer und verpasste Mattmöglichkeiten.",
+            "Die Fehlerquote zählt Ungenauigkeiten, Fehler, Patzer, Misses und verpasste Mattmöglichkeiten.",
+            "Eröffnungszüge werden separat gezählt und nicht in die Fehlerquote eingerechnet.",
+            "Brilliant und Great sind AuditChess-eigene Engine-Heuristiken.",
             "Forced-loss-Züge werden nicht als neu verursachte Fehler gezählt, da die Stellung bereits zuvor verloren war.",
             "Der durchschnittliche Centipawn-Verlust berücksichtigt nur Züge mit zwei verfügbaren Centipawn-Bewertungen.",
             "Taktische Hinweise untersuchen die beste Engine-Antwort nach einem Spielerzug. Kandidaten sind kein Beweis für einen Materialgewinn.",
