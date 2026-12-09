@@ -489,4 +489,12 @@ def classify_move(
     if loss_cp < 200:
         return "mistake"
 
-    return "blunder"
+    material_delta = _pv_material_delta(
+        before_fen,
+        played_move,
+        after_info,
+    )
+    if material_delta is not None and material_delta <= -100:
+        return "blunder"
+
+    return "mistake"
