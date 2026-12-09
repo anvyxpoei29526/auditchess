@@ -110,7 +110,7 @@ class MoveClassificationTests(unittest.TestCase):
 
         self.assertEqual(result, "mistake")
 
-    def test_missed_winning_chance_for_white(self):
+    def test_evaluation_drop_without_material_opportunity_is_not_miss(self):
         result = classify_move(
             loss_cp=300,
             played_move="a2a3",
@@ -120,20 +120,53 @@ class MoveClassificationTests(unittest.TestCase):
             book_dir=self.book_dir,
         )
 
-        self.assertEqual(result, "miss")
+        self.assertEqual(result, "mistake")
 
-    def test_missed_winning_chance_for_black(self):
-        result = classify_move(
-            loss_cp=300,
-            played_move="a7a6",
-            best_move="b7b6",
-            before_cp=-300,
-            after_cp=0,
-            mover_is_white=False,
-            book_dir=self.book_dir,
-        )
+    def test_missed_material_gain_is_detected_for_both_sides(self):
+        initial_fen = "q6k/8/8/8/8/8/8/R3K3 w - - 0 1"
+        best_line_uci = ["a1a8", "h8g7", "e1f2", "g7f6"]
+        played_move_uci = "e1f2"
+        played_line_uci = ["a8a1", "f2g3", "h8g7", "g3f4"]
 
-        self.assertEqual(result, "miss")
+        def mirror_uci(uci):
+            move = chess.Move.from_uci(uci)
+            return chess.Move(
+                chess.square_mirror(move.from_square),
+                chess.square_mirror(move.to_square),
+                promotion=move.promotion,
+            ).uci()
+
+        for mirror in (False, True):
+            with self.subTest(mirror=mirror):
+                if mirror:
+                    fen = chess.Board(initial_fen).mirror().fen()
+                    best_line = [mirror_uci(move) for move in best_line_uci]
+                    played_move = mirror_uci(played_move_uci)
+                    played_line = [mirror_uci(move) for move in played_line_uci]
+                else:
+                    fen = initial_fen
+                    best_line = best_line_uci
+                    played_move = played_move_uci
+                    played_line = played_line_uci
+
+                result = classify_move(
+                    loss_cp=0,
+                    played_move=played_move,
+                    best_move=best_line[0],
+                    before_cp=0,
+                    after_cp=0,
+                    before_fen=fen,
+                    mover_is_white=not mirror,
+                    before_info={
+                        "pv": [chess.Move.from_uci(move) for move in best_line]
+                    },
+                    after_info={
+                        "pv": [chess.Move.from_uci(move) for move in played_line]
+                    },
+                    book_dir=self.book_dir,
+                )
+
+                self.assertEqual(result, "miss")
 
     def test_material_loss_in_engine_line_confirms_blunder(self):
         fen = "7r/4k3/8/8/8/8/P7/4K2R w - - 0 1"
