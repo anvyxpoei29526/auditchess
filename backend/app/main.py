@@ -926,24 +926,6 @@ def import_chesscom_games(
 ):
     username = normalize_chesscom_username(request.username)
 
-    existing = (
-        db.query(Game.id)
-        .filter(
-            Game.source == "chess.com",
-            func.lower(Game.source_username) == username.lower(),
-        )
-        .first()
-    )
-
-    if existing:
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                "Für diesen Spieler besteht bereits ein Erstimport. "
-                "Bitte verwende «Neue Partien aktualisieren»."
-            ),
-        )
-
     remote_games = fetch_recent_chesscom_games(
         username,
         request.count,
@@ -961,7 +943,7 @@ def import_chesscom_games(
         db,
     )
 
-    if not imported:
+    if not imported and duplicates == 0:
         raise HTTPException(
             status_code=400,
             detail={
@@ -978,8 +960,10 @@ def import_chesscom_games(
         "rejected_games": rejected,
         "games": imported,
         "message": (
-            f"{len(imported)} der letzten {request.count} Partien "
-            f"importiert; {started} Analyseaufträge gestartet."
+            f"{len(imported)} neue Partie(n) aus den letzten "
+            f"{request.count} Partien importiert; "
+            f"{duplicates} bereits vorhandene übersprungen; "
+            f"{started} Analyseaufträge gestartet."
         ),
     }
 
@@ -1063,6 +1047,64 @@ def refresh_chesscom_games(
 
 
 
+def game_accuracy_fields(
+    db: Session,
+    game_ids: list[int],
+) -> dict[int, dict[str, float | None]]:
+    """Berechnet die AuditChess-Accuracy für Weiß und Schwarz getrennt."""
+    if not game_ids:
+        return {}
+
+    successful_categories = {
+        "brilliant",
+        "great",
+        "best",
+        "excellent",
+        "good",
+    }
+    excluded_categories = {"book", "unclassified"}
+
+    rows = (
+        db.query(
+            MoveAnalysis.game_id,
+            MoveAnalysis.color,
+            MoveAnalysis.classification,
+        )
+        .filter(MoveAnalysis.game_id.in_(game_ids))
+        .all()
+    )
+
+    totals: dict[tuple[int, str], int] = {}
+    accurate: dict[tuple[int, str], int] = {}
+
+    for game_id, color, classification in rows:
+        side = (color or "").strip().casefold()
+        category = (classification or "unclassified").strip().casefold()
+
+        if side not in {"white", "black"} or category in excluded_categories:
+            continue
+
+        key = (game_id, side)
+        totals[key] = totals.get(key, 0) + 1
+
+        if category in successful_categories:
+            accurate[key] = accurate.get(key, 0) + 1
+
+    result: dict[int, dict[str, float | None]] = {}
+    for game_id in game_ids:
+        values: dict[str, float | None] = {}
+        for side in ("white", "black"):
+            key = (game_id, side)
+            total = totals.get(key, 0)
+            values[f"{side}_accuracy"] = (
+                round(accurate.get(key, 0) / total * 100, 1)
+                if total else None
+            )
+        result[game_id] = values
+
+    return result
+
+
 @app.get("/api/games")
 def get_games(
     db: Session = Depends(get_db),
@@ -1074,8 +1116,19 @@ def get_games(
         .all()
     )
 
+    accuracy_by_game = game_accuracy_fields(
+        db,
+        [game.id for game in games],
+    )
+
     return [
-        game_summary(game)
+        {
+            **game_summary(game),
+            **accuracy_by_game.get(
+                game.id,
+                {"white_accuracy": None, "black_accuracy": None},
+            ),
+        }
         for game in games
     ]
 
@@ -1228,6 +1281,14 @@ def get_game(
             detail="Partie nicht gefunden.",
         )
 
+    accuracy_fields = game_accuracy_fields(
+        db,
+        [game.id],
+    ).get(
+        game.id,
+        {"white_accuracy": None, "black_accuracy": None},
+    )
+
     moves = (
         db.query(MoveAnalysis)
         .filter(MoveAnalysis.game_id == game_id)
@@ -1266,6 +1327,7 @@ def get_game(
 
     return {
         **game_summary(game),
+        **accuracy_fields,
         "move_count": len(moves),
         "moves": [
             {
