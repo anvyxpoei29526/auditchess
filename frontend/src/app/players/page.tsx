@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { Chess, type Square } from "chess.js";
-import type { PieceDropHandlerArgs } from "react-chessboard";
+import type { PieceDropHandlerArgs, SquareHandlerArgs } from "react-chessboard";
 import { useEffect, useState, type FormEvent } from "react";
 
 const Chessboard = dynamic(
@@ -293,6 +293,8 @@ export default function PlayersPage() {
   const [suggestionsOpen, setSuggestionsOpen] = useState(true);
   const [puzzles, setPuzzles] = useState<PlayerPuzzle[]>([]);
   const [puzzleIndex, setPuzzleIndex] = useState(0);
+  const [selectedPuzzleSquare, setSelectedPuzzleSquare] = useState<string | null>(null);
+  const [legalPuzzleTargets, setLegalPuzzleTargets] = useState<string[]>([]);
   const [puzzleFen, setPuzzleFen] = useState("");
   const [puzzleLoading, setPuzzleLoading] = useState(false);
   const [puzzleBusy, setPuzzleBusy] = useState(false);
@@ -359,6 +361,8 @@ export default function PlayersPage() {
       setPuzzles([]);
       setPuzzleIndex(0);
       setPuzzleFen("");
+      setSelectedPuzzleSquare(null);
+      setLegalPuzzleTargets([]);
       setPuzzleResult(null);
       setPuzzleStats({ total: 0, solved: 0, remaining: 0 });
       return;
@@ -391,6 +395,8 @@ export default function PlayersPage() {
 
         const loadedPuzzles = Array.isArray(data.puzzles) ? data.puzzles : [];
         setPuzzles(loadedPuzzles);
+        setSelectedPuzzleSquare(null);
+        setLegalPuzzleTargets([]);
         setPuzzleStats({
           total: data.total ?? loadedPuzzles.length,
           solved: data.solved ?? loadedPuzzles.filter((item) => item.solved).length,
@@ -493,8 +499,11 @@ export default function PlayersPage() {
       return false;
     }
 
+    setSelectedPuzzleSquare(null);
+    setLegalPuzzleTargets([]);
+
     try {
-      const position = new Chess(currentPuzzle.fen);
+      const position = new Chess(puzzleFen || currentPuzzle.fen);
       const movingPiece = position.get(sourceSquare as Square);
       const isPromotion =
         movingPiece?.type === "p"
@@ -514,6 +523,71 @@ export default function PlayersPage() {
 
     // Das Brett bleibt kontrolliert. Erst eine bestätigte Lösung verändert die Stellung.
     return false;
+  }
+
+  function handlePuzzleSquareClick({ square }: SquareHandlerArgs) {
+    if (
+      !currentPuzzle
+      || puzzleBusy
+      || puzzleResult?.correct
+      || puzzleResult?.revealed
+    ) {
+      setSelectedPuzzleSquare(null);
+      setLegalPuzzleTargets([]);
+      return;
+    }
+
+    const position = new Chess(puzzleFen || currentPuzzle.fen);
+    const clickedSquare = square as Square;
+
+    if (selectedPuzzleSquare === clickedSquare) {
+      setSelectedPuzzleSquare(null);
+      setLegalPuzzleTargets([]);
+      return;
+    }
+
+    if (selectedPuzzleSquare !== null) {
+      const selectedMoves = position.moves({
+        square: selectedPuzzleSquare as Square,
+        verbose: true,
+      });
+      const chosenMove = selectedMoves.find((move) => move.to === clickedSquare);
+
+      if (chosenMove) {
+        const movingPiece = position.get(selectedPuzzleSquare as Square);
+        const isPromotion =
+          movingPiece?.type === "p"
+          && (clickedSquare[1] === "1" || clickedSquare[1] === "8");
+        const played = position.move({
+          from: selectedPuzzleSquare as Square,
+          to: clickedSquare,
+          ...(isPromotion ? { promotion: "q" as const } : {}),
+        });
+
+        if (played) {
+          const moveUci = `${played.from}${played.to}${played.promotion ?? ""}`;
+          setSelectedPuzzleSquare(null);
+          setLegalPuzzleTargets([]);
+          void submitPuzzleMove(moveUci, position.fen());
+          return;
+        }
+      }
+    }
+
+    const piece = position.get(clickedSquare);
+    const puzzleColor = currentPuzzle.color === "white" ? "w" : "b";
+
+    if (piece && piece.color === puzzleColor) {
+      const possibleMoves = position.moves({
+        square: clickedSquare,
+        verbose: true,
+      });
+      setSelectedPuzzleSquare(clickedSquare);
+      setLegalPuzzleTargets(possibleMoves.map((move) => move.to));
+    } else {
+      setSelectedPuzzleSquare(null);
+      setLegalPuzzleTargets([]);
+    }
   }
 
   async function revealPuzzleSolution() {
@@ -568,6 +642,8 @@ export default function PlayersPage() {
     }
 
     setPuzzleResult(null);
+    setSelectedPuzzleSquare(null);
+    setLegalPuzzleTargets([]);
     setPuzzleError("");
   }
 
@@ -1161,11 +1237,31 @@ export default function PlayersPage() {
                           allowDragging: !puzzleBusy && !puzzleResult?.correct && !puzzleResult?.revealed,
                           showNotation: true,
                           onPieceDrop: handlePuzzlePieceDrop,
+                          onSquareClick: handlePuzzleSquareClick,
+                          squareRenderer: ({ square, piece, children }) => (
+                            <div className="relative h-full w-full">
+                              {children}
+
+                              {square === selectedPuzzleSquare && (
+                                <span className="pointer-events-none absolute inset-1 z-10 rounded-md ring-4 ring-amber-400/90" />
+                              )}
+
+                              {legalPuzzleTargets.includes(square) && (
+                                <span
+                                  className={`pointer-events-none absolute z-10 rounded-full ${
+                                    piece
+                                      ? "inset-1 border-4 border-emerald-400/80"
+                                      : "left-1/2 top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 bg-emerald-500/70 shadow"
+                                  }`}
+                                />
+                              )}
+                            </div>
+                          ),
                         }}
                       />
                     </div>
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-                      <span>Du spielst {currentPuzzle.color === "white" ? "mit Weiß" : "mit Schwarz"}.</span>
+                      <span>Figur anklicken: legale Zielfelder werden markiert; Ziehen geht ebenso.</span>
                       <span>{currentPuzzle.attempts} Versuche · {currentPuzzle.failed_attempts} Fehlversuche</span>
                     </div>
                   </div>
