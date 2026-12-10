@@ -60,6 +60,10 @@ type SequencePosition = {
   evaluation_cp_white: number | null;
   mate_white: number | null;
   best_move_uci: string | null;
+  best_move_san: string | null;
+  pv_san: string | null;
+  depth: number | null;
+  nodes: number | null;
 };
 
 type MoveRating = {
@@ -156,6 +160,110 @@ function pieceLabel(piece: string): string {
   return names[piece] ?? "Figur";
 }
 
+function formatEvaluationForMover(
+  position: SequencePosition,
+  mover: "w" | "b"
+): string {
+  const sign = mover === "w" ? 1 : -1;
+  if (position.mate_white !== null) {
+    const mateForMover = position.mate_white * sign;
+    if (mateForMover > 0) return `Matt für dich in ${mateForMover}`;
+    if (mateForMover < 0) return `Du stehst in ${Math.abs(mateForMover)} matt`;
+    return "Mattstellung";
+  }
+  if (position.evaluation_cp_white === null) return "nicht verfügbar";
+  const cp = position.evaluation_cp_white * sign;
+  const pawns = cp / 100;
+  return `${pawns > 0 ? "+" : ""}${pawns.toFixed(2)} Bauern`;
+}
+
+function buildSandboxMoveExplanation(
+  san: string,
+  moveIndex: number,
+  before: SequencePosition,
+  after: SequencePosition
+): string {
+  const board = new Chess(before.fen);
+  const mover = board.turn();
+  const moverName = mover === "w" ? "Weiß" : "Schwarz";
+  const moveNumber = Math.floor(moveIndex / 2) + 1;
+  const movePrefix = `${moveNumber}${mover === "w" ? "." : "..."}`;
+  const played = board.move(san);
+  if (!played) throw new Error("Der Zug konnte für die Erklärung nicht nachgespielt werden.");
+
+  const pieceNames: Record<string, string> = {
+    p: "Bauern",
+    n: "Springer",
+    b: "Läufer",
+    r: "Turm",
+    q: "Dame",
+    k: "König",
+  };
+  const parts: string[] = [
+    `${movePrefix} ${played.san}: ${moverName} spielt ${played.san}.`,
+  ];
+
+  if (played.isKingsideCastle()) {
+    parts.push("Du rochierst kurz und bringst den König in Sicherheit.");
+  } else if (played.isQueensideCastle()) {
+    parts.push("Du rochierst lang und bringst den König in Sicherheit.");
+  } else if (played.isCapture() && played.captured) {
+    parts.push(
+      `Dein ${pieceNames[played.piece] ?? "Stein"} schlägt auf ${played.to} einen gegnerischen ${pieceNames[played.captured] ?? "Stein"}.`
+    );
+  } else {
+    parts.push(
+      `Du ziehst deinen ${pieceNames[played.piece] ?? "Stein"} von ${played.from} nach ${played.to}.`
+    );
+  }
+
+  if (played.promotion) {
+    parts.push(`Der Bauer wird zur ${pieceNames[played.promotion] ?? "Figur"} umgewandelt.`);
+  }
+  if (board.isCheckmate()) {
+    parts.push("Der Zug setzt den gegnerischen König matt.");
+  } else if (board.isCheck()) {
+    parts.push("Der Zug gibt Schach.");
+  }
+
+  const playedUci = played.from + played.to + (played.promotion ?? "");
+  const rating = classifySandboxMove(
+    (() => {
+      const beforeCp = whiteCentipawns(before.evaluation_cp_white, before.mate_white);
+      const afterCp = whiteCentipawns(after.evaluation_cp_white, after.mate_white);
+      if (beforeCp === null || afterCp === null) return null;
+      const changeForMover = (afterCp - beforeCp) * (mover === "w" ? 1 : -1);
+      return Math.max(0, Math.round(-changeForMover));
+    })(),
+    before.best_move_uci === playedUci
+  );
+  parts.push(`Stockfish bewertet den Zug als „${rating.label}“.`);
+
+  if (before.best_move_san && before.best_move_san !== played.san) {
+    parts.push(
+      `Stockfish hätte in der Stellung vor deinem Zug ${before.best_move_san} bevorzugt.`
+    );
+  } else if (before.best_move_san === played.san) {
+    parts.push("Der gespielte Zug entspricht Stockfishs stärkstem Vorschlag.");
+  }
+
+  parts.push(
+    `Die Bewertung aus deiner Sicht verändert sich von ${formatEvaluationForMover(before, mover)} auf ${formatEvaluationForMover(after, mover)}.`
+  );
+
+  if (before.pv_san) {
+    parts.push(`Die stärkste Fortsetzung vor deinem Zug lautet: ${before.pv_san}.`);
+  }
+  if (after.best_move_san) {
+    parts.push(`Die beste gegnerische Antwort ist ${after.best_move_san}.`);
+  }
+  if (after.pv_san) {
+    parts.push(`Die berechnete Folge nach deinem Zug lautet: ${after.pv_san}.`);
+  }
+
+  return parts.join(" ");
+}
+
 async function requestPositionAnalysis(
   fen: string,
   settings: {
@@ -196,6 +304,10 @@ export default function SandboxPage() {
   const [moveRatings, setMoveRatings] = useState<MoveRating[]>([]);
   const [ratingLoading, setRatingLoading] = useState(false);
   const [ratingError, setRatingError] = useState("");
+  const [moveExplanations, setMoveExplanations] = useState<Record<number, string>>({});
+  const [expandedExplanationIndex, setExpandedExplanationIndex] = useState<number | null>(null);
+  const [explainingMoveIndex, setExplainingMoveIndex] = useState<number | null>(null);
+  const [explanationError, setExplanationError] = useState("");
   const [whiteName, setWhiteName] = useState("Weiß");
   const [blackName, setBlackName] = useState("Schwarz");
   const [savingGame, setSavingGame] = useState(false);
@@ -313,6 +425,13 @@ export default function SandboxPage() {
     setLegalTargets([]);
   }
 
+  function clearMoveExplanations() {
+    setMoveExplanations({});
+    setExpandedExplanationIndex(null);
+    setExplainingMoveIndex(null);
+    setExplanationError("");
+  }
+
   function recordPosition(nextChess: Chess, san: string) {
     const nextFen = nextChess.fen();
     setGameFen(nextFen);
@@ -321,6 +440,7 @@ export default function SandboxPage() {
     setMoveHistory((current) => [...current, san]);
     setMoveRatings([]);
     setRatingError("");
+    clearMoveExplanations();
     setSavedGameId(null);
     setSaveError("");
     setAnalysis(null);
@@ -447,6 +567,8 @@ export default function SandboxPage() {
       setMoveHistory([]);
       setMoveRatings([]);
       setRatingError("");
+      clearMoveExplanations();
+      clearMoveExplanations();
       setSavedGameId(null);
       setSaveError("");
       setEditorMode(false);
@@ -478,6 +600,7 @@ export default function SandboxPage() {
       setMoveHistory([]);
       setMoveRatings([]);
       setRatingError("");
+      clearMoveExplanations();
       setSavedGameId(null);
       setSaveError("");
       setEditorSquares(parseFenPieces(nextFen));
@@ -507,6 +630,8 @@ export default function SandboxPage() {
     setMoveHistory([]);
     setMoveRatings([]);
     setRatingError("");
+    clearMoveExplanations();
+    clearMoveExplanations();
     setSavedGameId(null);
     setSaveError("");
     setEditorMode(false);
@@ -547,6 +672,8 @@ export default function SandboxPage() {
     setMoveHistory((current) => current.slice(0, -pliesToUndo));
     setMoveRatings([]);
     setRatingError("");
+    clearMoveExplanations();
+    clearMoveExplanations();
     setSavedGameId(null);
     setSaveError("");
     setAnalysis(null);
@@ -611,6 +738,85 @@ export default function SandboxPage() {
       setRatingError(error instanceof Error ? error.message : "Die Zugbewertung ist fehlgeschlagen.");
     } finally {
       setRatingLoading(false);
+    }
+  }
+
+  async function explainSandboxMove(index: number) {
+    if (expandedExplanationIndex === index) {
+      setExpandedExplanationIndex(null);
+      return;
+    }
+
+    setExpandedExplanationIndex(index);
+    setExplanationError("");
+    const cached = moveExplanations[index];
+    if (cached) return;
+    if (
+      explainingMoveIndex !== null ||
+      ratingLoading ||
+      engineThinking ||
+      savingGame ||
+      editorMode
+    ) {
+      return;
+    }
+
+    const beforeFen = positionHistory[index];
+    const afterFen = positionHistory[index + 1];
+    const san = moveHistory[index];
+    if (!beforeFen || !afterFen || !san) {
+      setExplanationError("Für diesen Zug liegt keine vollständige Stellungsfolge vor.");
+      return;
+    }
+
+    setExplainingMoveIndex(index);
+    try {
+      const response = await fetch(API + "/api/analyze/sequence", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({
+          fens: [beforeFen, afterFen],
+          limit_mode: limitMode,
+          seconds,
+          depth,
+          nodes,
+          multipv: 1,
+        }),
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) {
+        const detail =
+          payload && typeof payload === "object" && "detail" in payload
+            ? (payload as { detail: unknown }).detail
+            : null;
+        throw new Error(
+          typeof detail === "string"
+            ? detail
+            : "Stockfish konnte den Zug nicht erklären."
+        );
+      }
+
+      const positions = (payload as { positions: SequencePosition[] }).positions;
+      if (!Array.isArray(positions) || positions.length !== 2) {
+        throw new Error("Stockfish lieferte keine vollständige Analyse für diesen Zug.");
+      }
+
+      const explanation = buildSandboxMoveExplanation(
+        san,
+        index,
+        positions[0],
+        positions[1]
+      );
+      setMoveExplanations((current) => ({ ...current, [index]: explanation }));
+    } catch (error) {
+      setExplanationError(
+        error instanceof Error
+          ? error.message
+          : "Die Zugerklärung ist fehlgeschlagen."
+      );
+    } finally {
+      setExplainingMoveIndex(null);
     }
   }
 
@@ -1134,18 +1340,49 @@ export default function SandboxPage() {
                 {moveHistory.length === 0 ? (
                   <p className="text-xs text-slate-500">Noch keine Züge gespielt.</p>
                 ) : (
-                  <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">
+                  <div className="flex max-h-64 flex-wrap items-start gap-2 overflow-y-auto">
                     {moveHistory.map((san, index) => {
                       const rating = moveRatings[index];
+                      const isExpanded = expandedExplanationIndex === index;
                       return (
-                        <span key={String(index) + "-" + san} className="rounded-md border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-slate-300" title={rating?.label ?? "Noch nicht bewertet"}>
-                          <span className="mr-1 text-slate-600">{Math.floor(index / 2) + 1}{index % 2 === 0 ? "." : "..."}</span>
-                          {san}
-                          {rating && <strong className={"ml-1 " + (rating.best ? "text-emerald-300" : rating.symbol === "??" || rating.symbol === "?" ? "text-rose-300" : rating.symbol === "?!" ? "text-amber-300" : "text-slate-300")}>{rating.symbol}</strong>}
-                        </span>
+                        <div key={String(index) + "-" + san} className="flex items-center gap-1 rounded-md border border-slate-800 bg-slate-900 px-2 py-1">
+                          <span className="text-xs text-slate-300" title={rating?.label ?? "Noch nicht bewertet"}>
+                            <span className="mr-1 text-slate-600">{Math.floor(index / 2) + 1}{index % 2 === 0 ? "." : "..."}</span>
+                            {san}
+                            {rating && <strong className={"ml-1 " + (rating.best ? "text-emerald-300" : rating.symbol === "??" || rating.symbol === "?" ? "text-rose-300" : rating.symbol === "?!" ? "text-amber-300" : "text-slate-300")}>{rating.symbol}</strong>}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void explainSandboxMove(index)}
+                            disabled={explainingMoveIndex !== null || ratingLoading || engineThinking || savingGame || editorMode}
+                            className={"rounded px-1.5 py-0.5 text-[10px] transition disabled:opacity-40 " + (isExpanded ? "bg-emerald-900/60 text-emerald-300" : "text-slate-400 hover:bg-slate-800 hover:text-white")}
+                            title="Diesen Zug mit Stockfish erklären"
+                          >
+                            {explainingMoveIndex === index ? "..." : isExpanded ? "Ausblenden" : "Erklären"}
+                          </button>
+                        </div>
                       );
                     })}
                   </div>
+                  {expandedExplanationIndex !== null && (
+                    <div className="mt-3 rounded-lg border border-slate-700 bg-slate-900/80 p-3">
+                      <h4 className="text-xs font-semibold text-emerald-300">
+                        Zug {Math.floor(expandedExplanationIndex / 2) + 1}{expandedExplanationIndex % 2 === 0 ? "." : "..."} {moveHistory[expandedExplanationIndex] ?? ""}
+                      </h4>
+                      {explainingMoveIndex === expandedExplanationIndex ? (
+                        <p className="mt-2 text-xs text-slate-400">
+                          Stockfish prüft die Stellung vor und nach diesem Zug ...
+                        </p>
+                      ) : moveExplanations[expandedExplanationIndex] ? (
+                        <p className="mt-2 whitespace-pre-line text-xs leading-5 text-slate-200">
+                          {moveExplanations[expandedExplanationIndex]}
+                        </p>
+                      ) : null}
+                    </div>
+                  )}
+                  {explanationError && (
+                    <p className="mt-2 text-xs text-red-300">{explanationError}</p>
+                  )}
                 )}
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   <button type="button" onClick={() => void rateMoves()} disabled={ratingLoading || engineThinking || savingGame || editorMode || moveHistory.length === 0} className="rounded-lg bg-slate-700 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-600 disabled:opacity-40">
