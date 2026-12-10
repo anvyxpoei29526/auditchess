@@ -557,7 +557,7 @@ def _is_great_move(
     if (
         played_move != best_move
         or best_move_gap_cp is None
-        or best_move_gap_cp < 200
+        or best_move_gap_cp < 300
         or before_cp_for_mover is None
         or not before_fen
     ):
