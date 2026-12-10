@@ -406,7 +406,7 @@ def analyze_game(
                     )
                 )
 
-                # Im Tiefen- und Knotemodus wurden beide Stellungen
+                # Im Tiefen- und Knotenzahlmodus wurden beide Stellungen
                 # bereits mit genau derselben Grenze untersucht. Ein zweiter
                 # Aufruf erreicht keine höhere Grenze und verdoppelt nur die
                 # Arbeit. Im Zeitmodus bleibt die Zusatzsuche als bewusst
