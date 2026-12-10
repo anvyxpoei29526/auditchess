@@ -76,7 +76,7 @@ def _set_status(
 
     previous = result.get("description", "").strip()
     result["description"] = (
-        f"{previous} {explanation}".strip()
+        f"{previous}\n\nEinordnung: {explanation}".strip()
     )
 
     return result
@@ -281,10 +281,12 @@ def verify_tactical_findings(
                     finding,
                     "verified",
                     (
-                        "Die Stockfish-Hauptvariante zeigt einen "
-                        f"positiven Materialsaldo von mindestens "
-                        f"{best_gain} Figurenwertpunkten nach einer "
-                        "Verteidigung."
+                        "Die geprüfte Hauptvariante zeigt nach der "
+                        "besten gezeigten Verteidigung weiterhin ein "
+                        f"rechnerisches Materialplus von mindestens "
+                        f"{best_gain} Bauerneinheiten für die angreifende "
+                        "Seite. Der Schlag wird in dieser Variante also "
+                        "nicht vollständig zurückgewonnen."
                     ),
                 ))
             else:
@@ -292,9 +294,12 @@ def verify_tactical_findings(
                     finding,
                     "refuted",
                     (
-                        "Die angegriffene Figur wird zwar geschlagen, "
-                        "der anschließende Rückschlag gleicht den "
-                        "Materialgewinn jedoch aus oder übersteigt ihn."
+                        "Die Abwicklung bringt der angreifenden Seite "
+                        "keinen dauerhaften Materialgewinn: Der "
+                        "Rückschlag gleicht den Wert der geschlagenen "
+                        "Figur aus oder übersteigt ihn. Das Motiv führt "
+                        "in dieser Hauptvariante daher nicht zum "
+                        "erhofften Materialplus."
                     ),
                 ))
 
@@ -305,20 +310,21 @@ def verify_tactical_findings(
         # als erfolgreichen Materialangriff widerlegen.
         if player_mate is not None and player_mate != 0:
             mate_direction = (
-                "für den Spieler"
+                "zugunsten des Spielers"
                 if player_mate > 0
-                else "gegen den Spieler"
+                else "zugunsten des Gegners"
             )
 
             results.append(_set_status(
                 finding,
                 "superseded",
                 (
-                    f"Die Stockfish-Hauptvariante zeigt forciertes "
-                    f"Matt {mate_direction}. Der geometrische "
-                    "Taktik-Kandidat ist dadurch für den Partieausgang "
-                    "nicht entscheidend. Er ist damit nicht "
-                    "geometrisch widerlegt."
+                    f"Stockfish berechnet eine forcierte Mattfolge "
+                    f"{mate_direction}. Das Materialmotiv ist für den "
+                    "Partieausgang deshalb nicht ausschlaggebend. Die "
+                    "geometrische Drohung kann dennoch tatsächlich "
+                    "bestehen; sie wird durch die Mattfolge nicht "
+                    "widerlegt."
                 ),
             ))
             continue
@@ -380,9 +386,12 @@ def verify_tactical_findings(
                         finding,
                         "refuted",
                         (
-                            "Die beste Verteidigung neutralisiert den "
-                            "unmittelbaren Angriff auf die untersuchten "
-                            "Zielfelder."
+                            "Die beste gezeigte Verteidigung nimmt dem "
+                            "Angriff die unmittelbare Wirkung: Die "
+                            "untersuchten Zielfelder können danach nicht "
+                            "mehr mit dem erkannten Schlag angegriffen "
+                            "werden. In dieser Variante ist daher kein "
+                            "Materialgewinn nachgewiesen."
                         ),
                     ))
                     continue
@@ -391,8 +400,10 @@ def verify_tactical_findings(
             finding,
             "uncertain",
             (
-                "Die verfügbare Stockfish-Hauptvariante reicht nicht "
-                "für eine sichere Bestätigung oder Widerlegung."
+                "Die verfügbare Hauptvariante zeigt weder einen "
+                "sicheren Materialgewinn noch eine vollständige "
+                "Widerlegung. Der Befund bleibt ein Hinweis und darf "
+                "nicht als bestätigte Taktik verstanden werden."
             ),
         ))
 
