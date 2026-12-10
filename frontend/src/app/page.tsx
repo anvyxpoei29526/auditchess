@@ -477,9 +477,9 @@ function buildMoveExplanationText(move: Move): string {
           `Der Bauer wird zur ${pieceNames[played.promotion] ?? "Figur"} umgewandelt.`
         );
       }
-      if (played.isCheckmate()) {
+      if (board.isCheckmate()) {
         parts.push("Der Zug setzt den gegnerischen König matt.");
-      } else if (played.isCheck()) {
+      } else if (board.isCheck()) {
         parts.push("Der Zug gibt Schach.");
       }
     }
