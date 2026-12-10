@@ -225,6 +225,8 @@ def _build_positional_explanation(
                 after_shield = after_safety["shield_pawns"]
                 before_pressure = before_safety["attacked_zone_squares"]
                 after_pressure = after_safety["attacked_zone_squares"]
+                before_attackers = before_safety["enemy_attackers"]
+                after_attackers = after_safety["enemy_attackers"]
                 is_castling = before.is_castling(move)
 
                 if (
@@ -232,6 +234,7 @@ def _build_positional_explanation(
                     and (
                         after_shield > before_shield
                         or after_pressure < before_pressure
+                        or after_attackers < before_attackers
                         or is_castling
                     )
                 ):
@@ -254,6 +257,11 @@ def _build_positional_explanation(
                             f"Zugleich sinkt die Zahl der vom Gegner angegriffenen "
                             f"Felder im direkten Königsumfeld von {before_pressure} "
                             f"auf {after_pressure}."
+                        )
+                    if after_attackers < before_attackers:
+                        parts.append(
+                            f"Auch die Zahl der gegnerischen Angreifer in diesem "
+                            f"Umfeld sinkt von {before_attackers} auf {after_attackers}."
                         )
                     parts.append(
                         "Der Zug verbessert damit konkret die Königssicherheit, "
