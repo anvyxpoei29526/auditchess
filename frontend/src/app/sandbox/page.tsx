@@ -27,6 +27,7 @@ const PIECE_GLYPHS: Record<string, string> = {
 };
 const WHITE_PIECES = ["K", "Q", "R", "B", "N", "P"];
 const BLACK_PIECES = ["k", "q", "r", "b", "n", "p"];
+const SESSION_KEY = "auditchess.sandbox.session.v1";
 
 type LimitMode = "time" | "depth" | "nodes";
 type EngineSide = "off" | "white" | "black";
@@ -53,6 +54,44 @@ type PositionAnalysis = {
   nodes: number | null;
   lines: EngineLine[];
 };
+
+type SequencePosition = {
+  fen: string;
+  evaluation_cp_white: number | null;
+  mate_white: number | null;
+  best_move_uci: string | null;
+};
+
+type MoveRating = {
+  symbol: string;
+  label: string;
+  loss_cp: number | null;
+  best: boolean;
+};
+
+function evaluationWhitePercent(cp: number | null, mate: number | null): number {
+  if (mate !== null) return mate > 0 ? 100 : mate < 0 ? 0 : 50;
+  if (cp === null) return 50;
+  return Math.max(3, Math.min(97, 50 + 47 * Math.tanh(cp / 450)));
+}
+
+function whiteCentipawns(cp: number | null, mate: number | null): number | null {
+  if (mate !== null) {
+    if (mate === 0) return 30000;
+    return Math.sign(mate) * (30000 - Math.min(100, Math.abs(mate)) * 10);
+  }
+  return cp;
+}
+
+function classifySandboxMove(lossCp: number | null, best: boolean): MoveRating {
+  if (best) return { symbol: "★", label: "Bester Zug", loss_cp: 0, best: true };
+  if (lossCp === null) return { symbol: "–", label: "Nicht bewertbar", loss_cp: null, best: false };
+  if (lossCp <= 10) return { symbol: "✓", label: "Sehr gut", loss_cp: lossCp, best: false };
+  if (lossCp <= 35) return { symbol: "!", label: "Gut", loss_cp: lossCp, best: false };
+  if (lossCp <= 75) return { symbol: "?!", label: "Ungenau", loss_cp: lossCp, best: false };
+  if (lossCp <= 150) return { symbol: "?", label: "Fehler", loss_cp: lossCp, best: false };
+  return { symbol: "??", label: "Patzer", loss_cp: lossCp, best: false };
+}
 
 function parseFenPieces(fen: string): Record<string, string> {
   const placement = fen.trim().split(/\s+/)[0] ?? "";
@@ -154,6 +193,14 @@ export default function SandboxPage() {
   const [gameFen, setGameFen] = useState(START_FEN);
   const [positionHistory, setPositionHistory] = useState<string[]>([START_FEN]);
   const [moveHistory, setMoveHistory] = useState<string[]>([]);
+  const [moveRatings, setMoveRatings] = useState<MoveRating[]>([]);
+  const [ratingLoading, setRatingLoading] = useState(false);
+  const [ratingError, setRatingError] = useState("");
+  const [whiteName, setWhiteName] = useState("Weiß");
+  const [blackName, setBlackName] = useState("Schwarz");
+  const [savingGame, setSavingGame] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const [sessionRestored, setSessionRestored] = useState(false);
   const [engineSide, setEngineSide] = useState<EngineSide>("off");
   const [analysisEnabled, setAnalysisEnabled] = useState(false);
   const [analysis, setAnalysis] = useState<PositionAnalysis | null>(null);
@@ -188,6 +235,78 @@ export default function SandboxPage() {
   const boardFen = editorMode ? editorFen : gameFen;
   const boardPieces = editorMode ? editorSquares : parseFenPieces(gameFen);
   const settings = { limit_mode: limitMode, seconds, depth, nodes, multipv };
+  const engineTurn =
+    engineSide !== "off" &&
+    ((engineSide === "white" && gameFen.split(/\s+/)[1] !== "b") ||
+      (engineSide === "black" && gameFen.split(/\s+/)[1] === "b"));
+
+  useEffect(() => {
+    try {
+      const raw = window.sessionStorage.getItem(SESSION_KEY);
+      if (raw) {
+        const saved = JSON.parse(raw) as {
+          gameFen?: string;
+          positionHistory?: string[];
+          moveHistory?: string[];
+          boardOrientation?: "white" | "black";
+          engineSide?: EngineSide;
+          moveRatings?: MoveRating[];
+          whiteName?: string;
+          blackName?: string;
+        };
+        if (
+          typeof saved.gameFen === "string" &&
+          Array.isArray(saved.positionHistory) &&
+          Array.isArray(saved.moveHistory) &&
+          saved.positionHistory.length === saved.moveHistory.length + 1
+        ) {
+          const historyIsValid = saved.positionHistory.every((fen) => {
+            try {
+              new Chess(fen);
+              return true;
+            } catch {
+              return false;
+            }
+          });
+          if (historyIsValid && saved.positionHistory[saved.positionHistory.length - 1] === saved.gameFen) {
+            setGameFen(saved.gameFen);
+            setFenDraft(saved.gameFen);
+            setPositionHistory(saved.positionHistory);
+            setMoveHistory(saved.moveHistory);
+            setEditorSquares(parseFenPieces(saved.gameFen));
+            setEditorTurn(saved.gameFen.split(/\s+/)[1] === "b" ? "black" : "white");
+            setBoardOrientation(saved.boardOrientation === "black" ? "black" : "white");
+            setEngineSide(saved.engineSide === "white" || saved.engineSide === "black" ? saved.engineSide : "off");
+            setMoveRatings(Array.isArray(saved.moveRatings) ? saved.moveRatings : []);
+            setWhiteName(typeof saved.whiteName === "string" ? saved.whiteName : "Weiß");
+            setBlackName(typeof saved.blackName === "string" ? saved.blackName : "Schwarz");
+          }
+        }
+      }
+    } catch {
+      // Sitzungsspeicher darf gesperrt oder beschädigt sein; das Spiel bleibt benutzbar.
+    } finally {
+      setSessionRestored(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!sessionRestored) return;
+    try {
+      window.sessionStorage.setItem(SESSION_KEY, JSON.stringify({
+        gameFen,
+        positionHistory,
+        moveHistory,
+        boardOrientation,
+        engineSide,
+        moveRatings,
+        whiteName,
+        blackName,
+      }));
+    } catch {
+      // Bei gesperrtem Speicher bleibt die Partie bis zum Verlassen der Seite im Arbeitsspeicher.
+    }
+  }, [sessionRestored, gameFen, positionHistory, moveHistory, boardOrientation, engineSide, moveRatings, whiteName, blackName]);
 
   function clearBoardSelection() {
     setSelectedSquare(null);
@@ -200,6 +319,8 @@ export default function SandboxPage() {
     setFenDraft(nextFen);
     setPositionHistory((current) => [...current, nextFen]);
     setMoveHistory((current) => [...current, san]);
+    setMoveRatings([]);
+    setRatingError("");
     setAnalysis(null);
     setHint(null);
     setAnalysisError("");
@@ -304,6 +425,8 @@ export default function SandboxPage() {
       setFenDraft(nextFen);
       setPositionHistory([nextFen]);
       setMoveHistory([]);
+      setMoveRatings([]);
+      setRatingError("");
       setEditorMode(false);
       setEditorSelection(null);
       setHint(null);
@@ -330,6 +453,8 @@ export default function SandboxPage() {
       setFenDraft(nextFen);
       setPositionHistory([nextFen]);
       setMoveHistory([]);
+      setMoveRatings([]);
+      setRatingError("");
       setEditorSquares(parseFenPieces(nextFen));
       setEditorTurn(nextFen.split(/\s+/)[1] === "b" ? "black" : "white");
       setEditorMode(false);
@@ -354,6 +479,8 @@ export default function SandboxPage() {
     setFenDraft(START_FEN);
     setPositionHistory([START_FEN]);
     setMoveHistory([]);
+    setMoveRatings([]);
+    setRatingError("");
     setEditorMode(false);
     setEditorSquares(parseFenPieces(START_FEN));
     setEditorTurn("white");
@@ -390,11 +517,146 @@ export default function SandboxPage() {
     setGameFen(previousFen);
     setFenDraft(previousFen);
     setMoveHistory((current) => current.slice(0, -pliesToUndo));
+    setMoveRatings([]);
+    setRatingError("");
     setAnalysis(null);
     setHint(null);
     setStatusMessage("");
     engineAttemptedKeyRef.current = null;
     clearBoardSelection();
+  }
+
+  async function rateMoves() {
+    if (editorMode || ratingLoading || moveHistory.length === 0) return;
+    setRatingLoading(true);
+    setRatingError("");
+    setStatusMessage("");
+    try {
+      const response = await fetch(API + "/api/analyze/sequence", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ fens: positionHistory, ...settings, multipv: 1 }),
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) {
+        const detail =
+          payload && typeof payload === "object" && "detail" in payload
+            ? (payload as { detail: unknown }).detail
+            : null;
+        throw new Error(typeof detail === "string" ? detail : "Die Zugfolge konnte nicht bewertet werden.");
+      }
+
+      const positions = (payload as { positions: SequencePosition[] }).positions;
+      if (!Array.isArray(positions) || positions.length !== positionHistory.length) {
+        throw new Error("Die Engine lieferte keine vollständige Stellungsfolge.");
+      }
+
+      const ratings = moveHistory.map((san, index) => {
+        const board = new Chess(positionHistory[index]);
+        const playedMove = board.move(san);
+        if (!playedMove) return classifySandboxMove(null, false);
+
+        const before = whiteCentipawns(
+          positions[index]?.evaluation_cp_white ?? null,
+          positions[index]?.mate_white ?? null
+        );
+        const after = whiteCentipawns(
+          positions[index + 1]?.evaluation_cp_white ?? null,
+          positions[index + 1]?.mate_white ?? null
+        );
+        const moverSign = playedMove.color === "w" ? 1 : -1;
+        const changeForMover = before !== null && after !== null
+          ? (after - before) * moverSign
+          : null;
+        const loss = changeForMover === null ? null : Math.max(0, Math.round(-changeForMover));
+        const playedUci = playedMove.from + playedMove.to + (playedMove.promotion ?? "");
+        const isBest = positions[index]?.best_move_uci === playedUci;
+        return classifySandboxMove(loss, isBest);
+      });
+
+      setMoveRatings(ratings);
+      setStatusMessage("Die Züge sind mit den gewählten Stockfish-Einstellungen bewertet.");
+    } catch (error) {
+      setRatingError(error instanceof Error ? error.message : "Die Zugbewertung ist fehlgeschlagen.");
+    } finally {
+      setRatingLoading(false);
+    }
+  }
+
+  function buildSandboxPgn(): string {
+    const initialFen = positionHistory[0] ?? START_FEN;
+    const board = new Chess(initialFen);
+    const tokens: string[] = [];
+    moveHistory.forEach((san, index) => {
+      const sideToMove = board.turn();
+      const moveNumber = board.moveNumber();
+      const move = board.move(san);
+      if (!move) throw new Error("Der Partieverlauf enthält einen ungültigen Zug.");
+      if (sideToMove === "w") tokens.push(String(moveNumber) + ".");
+      else if (index === 0) tokens.push(String(moveNumber) + "...");
+      tokens.push(move.san);
+    });
+
+    const finalBoard = new Chess(gameFen);
+    let result = "*";
+    let termination = "unterminated";
+    if (finalBoard.isCheckmate()) {
+      result = finalBoard.turn() === "w" ? "0-1" : "1-0";
+      termination = "normal";
+    } else if (finalBoard.isDraw()) {
+      result = "1/2-1/2";
+      termination = "normal";
+    }
+
+    const safeHeader = (value: string) => value.replace(/\\/g, " ").replace(/"/g, "'").replace(/[\r\n]/g, " ").trim();
+    const date = new Date().toISOString().slice(0, 10).replace(/-/g, ".");
+    const headers = [
+      '[Event "AuditChess Sandbox"]',
+      '[Site "AuditChess"]',
+      '[Date "' + date + '"]',
+      '[Round "-"]',
+      '[White "' + safeHeader(whiteName) + '"]',
+      '[Black "' + safeHeader(blackName) + '"]',
+      '[Result "' + result + '"]',
+      '[PlyCount "' + moveHistory.length + '"]',
+      '[Termination "' + termination + '"]',
+    ];
+    if (initialFen !== START_FEN) {
+      headers.push('[SetUp "1"]');
+      headers.push('[FEN "' + safeHeader(initialFen) + '"]');
+    }
+    return headers.join("\n") + "\n\n" + tokens.join(" ") + (tokens.length ? " " : "") + result;
+  }
+
+  async function saveGamePermanently() {
+    if (savingGame || moveHistory.length === 0) return;
+    setSavingGame(true);
+    setSaveError("");
+    setStatusMessage("");
+    try {
+      const pgn_text = buildSandboxPgn();
+      const response = await fetch(API + "/api/games/sandbox", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ white: whiteName.trim(), black: blackName.trim(), pgn_text }),
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) {
+        const detail =
+          payload && typeof payload === "object" && "detail" in payload
+            ? (payload as { detail: unknown }).detail
+            : null;
+        throw new Error(typeof detail === "string" ? detail : "Die Partie konnte nicht gespeichert werden.");
+      }
+      const saved = payload as { id: number; status: string; message?: string };
+      setStatusMessage("Partie dauerhaft als #" + saved.id + " gespeichert. " + (saved.message ?? ""));
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : "Die Partie konnte nicht gespeichert werden.");
+    } finally {
+      setSavingGame(false);
+    }
   }
 
   async function getBestMoveTip() {
@@ -473,11 +735,11 @@ export default function SandboxPage() {
           const engineChess = new Chess(gameFen);
           const promotion = uci.length > 4
             ? (uci[4] as "q" | "r" | "b" | "n")
-            : "q";
+            : undefined;
           const move = engineChess.move({
             from: uci.slice(0, 2) as Square,
             to: uci.slice(2, 4) as Square,
-            promotion,
+            ...(promotion ? { promotion } : {}),
           });
           if (!move) {
             engineAttemptedKeyRef.current = engineKey;
@@ -616,7 +878,22 @@ export default function SandboxPage() {
               <span className="text-xs text-slate-500">{moveHistory.length} Halbzüge</span>
             </div>
 
-            <div className="mx-auto w-full max-w-[680px]">
+            <div className="mx-auto grid w-full max-w-[680px] grid-cols-[30px_minmax(0,1fr)] items-stretch gap-2">
+              <div className="flex min-h-full flex-col items-center gap-1">
+                <span className="text-[10px] font-mono font-semibold text-slate-300">
+                  {shownAnalysis || shownHint ? formatEvaluation(shownAnalysis ?? shownHint!) : "–"}
+                </span>
+                <div className="relative min-h-0 flex-1 w-5 overflow-hidden rounded-sm border border-slate-600 bg-slate-950" aria-label="Stellungsbewertung" title="Weißer Vorteil">
+                  <div
+                    className={"absolute left-0 right-0 bg-slate-100 " + (boardOrientation === "white" ? "bottom-0" : "top-0")}
+                    style={{ height: evaluationWhitePercent(
+                      (shownAnalysis ?? shownHint)?.evaluation_cp_white ?? null,
+                      (shownAnalysis ?? shownHint)?.mate_white ?? null
+                    ) + "%" }}
+                  />
+                </div>
+              </div>
+              <div className="min-w-0">
               <Chessboard
                 options={{
                   position: boardFen,
@@ -647,6 +924,7 @@ export default function SandboxPage() {
                   ),
                 }}
               />
+              </div>
             </div>
 
             {editorMode && (
@@ -782,14 +1060,24 @@ export default function SandboxPage() {
                   <p className="text-xs text-slate-500">Noch keine Züge gespielt.</p>
                 ) : (
                   <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto">
-                    {moveHistory.map((san, index) => (
-                      <span key={String(index) + "-" + san} className="rounded-md border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-slate-300">
-                        <span className="mr-1 text-slate-600">{Math.floor(index / 2) + 1}{index % 2 === 0 ? "." : "..."}</span>
-                        {san}
-                      </span>
-                    ))}
+                    {moveHistory.map((san, index) => {
+                      const rating = moveRatings[index];
+                      return (
+                        <span key={String(index) + "-" + san} className="rounded-md border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-slate-300" title={rating?.label ?? "Noch nicht bewertet"}>
+                          <span className="mr-1 text-slate-600">{Math.floor(index / 2) + 1}{index % 2 === 0 ? "." : "..."}</span>
+                          {san}
+                          {rating && <strong className={"ml-1 " + (rating.best ? "text-emerald-300" : rating.symbol === "??" || rating.symbol === "?" ? "text-rose-300" : rating.symbol === "!?" ? "text-amber-300" : "text-slate-300")}>{rating.symbol}</strong>}
+                        </span>
+                      );
+                    })}
                   </div>
                 )}
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <button type="button" onClick={() => void rateMoves()} disabled={ratingLoading || editorMode || moveHistory.length === 0} className="rounded-lg bg-slate-700 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-600 disabled:opacity-40">
+                    {ratingLoading ? "Bewerte Zugfolge ..." : "Züge mit Symbolen bewerten"}
+                  </button>
+                  {ratingError && <span className="text-xs text-red-300">{ratingError}</span>}
+                </div>
               </div>
             )}
 
@@ -921,19 +1209,25 @@ export default function SandboxPage() {
                     className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white" />
                 </label>
               )}
-              <label className="mt-3 block text-xs text-slate-400">
-                Umwandlung
-                <select
-                  value={promotionChoice}
-                  onChange={(event) => setPromotionChoice(event.target.value as "q" | "r" | "b" | "n")}
-                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-                >
-                  <option value="q">Dame</option>
-                  <option value="r">Turm</option>
-                  <option value="b">Läufer</option>
-                  <option value="n">Springer</option>
-                </select>
-              </label>
+              {!engineTurn ? (
+                <label className="mt-3 block text-xs text-slate-400">
+                  Deine Bauernumwandlung
+                  <select
+                    value={promotionChoice}
+                    onChange={(event) => setPromotionChoice(event.target.value as "q" | "r" | "b" | "n")}
+                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                  >
+                    <option value="q">Dame</option>
+                    <option value="r">Turm</option>
+                    <option value="b">Läufer</option>
+                    <option value="n">Springer</option>
+                  </select>
+                </label>
+              ) : (
+                <p className="mt-3 rounded-lg border border-slate-700 bg-slate-950/60 p-3 text-xs text-slate-400">
+                  Stockfish wählt die Umwandlungsfigur eigenständig nach seiner berechneten besten Fortsetzung.
+                </p>
+              )}
               <label className="mt-3 block text-xs text-slate-400">
                 Varianten anzeigen
                 <select value={multipv} onChange={(event) => setMultipv(Number(event.target.value))}
@@ -1000,6 +1294,27 @@ export default function SandboxPage() {
                 ) : null}
               </section>
             )}
+
+            <section className="rounded-2xl border border-slate-800 bg-[#111b2b] p-5">
+              <h3 className="font-semibold">Partie dauerhaft speichern</h3>
+              <p className="mt-1 text-xs leading-5 text-slate-500">
+                Erst nach Deinem ausdrücklichen Speichern wird die Partie in die Datenbank aufgenommen und zur vollständigen Analyse eingereiht.
+              </p>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <label className="text-xs text-slate-400">
+                  Weiß
+                  <input value={whiteName} onChange={(event) => setWhiteName(event.target.value)} maxLength={120} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white" />
+                </label>
+                <label className="text-xs text-slate-400">
+                  Schwarz
+                  <input value={blackName} onChange={(event) => setBlackName(event.target.value)} maxLength={120} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white" />
+                </label>
+              </div>
+              <button type="button" onClick={() => void saveGamePermanently()} disabled={savingGame || moveHistory.length === 0 || !whiteName.trim() || !blackName.trim()} className="mt-3 w-full rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-40">
+                {savingGame ? "Speichere Partie ..." : "Partie dauerhaft aufnehmen"}
+              </button>
+              {saveError && <p className="mt-2 text-xs text-red-300">{saveError}</p>}
+            </section>
           </aside>
         </div>
 
@@ -1042,7 +1357,7 @@ export default function SandboxPage() {
         </section>
 
         <p className="text-center text-[11px] text-slate-600">
-          Sandbox-Stellungen und Züge werden nicht in Deine gespeicherten Partien übernommen.
+          Der Spielstand wird innerhalb dieser Browsersitzung wiederhergestellt. Erst „Partie dauerhaft aufnehmen“ speichert ihn in der Datenbank.
         </p>
       </div>
     </main>
