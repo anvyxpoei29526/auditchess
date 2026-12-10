@@ -88,10 +88,55 @@ def pv_to_san(
     return " ".join(notation)
 
 
-def analyze_game(game_id: int) -> None:
+def build_analysis_limit(
+    limit_mode: str,
+    *,
+    seconds: float,
+    depth: int,
+    nodes: int,
+) -> chess.engine.Limit:
+    """Erzeugt die Stockfish-Suchgrenze aus den gewählten Bedienfeldeinstellungen."""
+    if limit_mode == "time":
+        return chess.engine.Limit(time=seconds)
+    if limit_mode == "depth":
+        return chess.engine.Limit(depth=depth)
+    if limit_mode == "nodes":
+        return chess.engine.Limit(nodes=nodes)
+    raise ValueError(f"Unbekannte Stockfish-Suchbegrenzung: {limit_mode}")
+
+
+def analyse_primary_line(
+    engine,
+    board: chess.Board,
+    limit: chess.engine.Limit,
+    multipv: int,
+) -> dict:
+    """Liefert die beste Variante; Mehrvariantenresultate bleiben geordnet."""
+    infos = engine.analyse(
+        board,
+        limit,
+        multipv=multipv,
+    )
+    if isinstance(infos, list):
+        if not infos:
+            raise RuntimeError("Stockfish lieferte keine Analysevariante.")
+        return infos[0]
+    if not infos:
+        raise RuntimeError("Stockfish lieferte keine Analysevariante.")
+    return infos
+
+
+def analyze_game(
+    game_id: int,
+    limit_mode: str = "time",
+    seconds: float | None = None,
+    depth: int = 24,
+    nodes: int = 1000000,
+    multipv: int = 1,
+) -> None:
     """
     RQ-Hintergrundjob:
-    Analysiert eine vollständige Partie mit Stockfish.
+    Analysiert eine vollständige Partie mit den übermittelten Stockfish-Werten.
     """
 
     db = SessionLocal()
@@ -147,8 +192,20 @@ def analyze_game(game_id: int) -> None:
             os.getenv("STOCKFISH_HASH_MB", "512")
         )
 
-        analysis_seconds = float(
-            os.getenv("STOCKFISH_ANALYSIS_SECONDS", "0.15")
+        analysis_seconds = (
+            float(seconds)
+            if seconds is not None
+            else float(os.getenv("STOCKFISH_ANALYSIS_SECONDS", "0.15"))
+        )
+        depth = max(1, min(60, int(depth)))
+        nodes = max(10000, min(100000000, int(nodes)))
+        multipv = max(1, min(3, int(multipv)))
+
+        limit = build_analysis_limit(
+            limit_mode,
+            seconds=analysis_seconds,
+            depth=depth,
+            nodes=nodes,
         )
 
         board = pgn_game.board()
@@ -173,14 +230,13 @@ def analyze_game(game_id: int) -> None:
             if configuration:
                 engine.configure(configuration)
 
-            limit = chess.engine.Limit(
-                time=analysis_seconds
-            )
-
-            # Ausgangsstellung einmal analysieren.
-            before_info = engine.analyse(
+            # Ausgangsstellung mit derselben Suchbegrenzung und
+            # Variantenanzahl wie im Bedienfeld analysieren.
+            before_info = analyse_primary_line(
+                engine,
                 board,
                 limit,
+                multipv,
             )
 
             for index, move in enumerate(moves):
@@ -230,9 +286,11 @@ def analyze_game(game_id: int) -> None:
                 fen_after = board.fen()
 
                 # Stellung nach dem tatsächlich gespielten Zug.
-                after_info = engine.analyse(
+                after_info = analyse_primary_line(
+                    engine,
                     board,
                     limit,
+                    multipv,
                 )
 
                 after_cp = score_in_white_cp(
@@ -289,11 +347,12 @@ def analyze_game(game_id: int) -> None:
                     before_info=before_info,
                     after_info=after_info,
                     engine=engine,
+                    special_search_limit=limit,
+                    special_multipv=multipv,
                 )
 
-                # Nur kritische Züge erhalten eine längere Nachsuche.
-                # Das spart Rechenzeit bei normalen Zügen und vertieft
-                # gerade die Fehler, deren Erklärung entscheidend ist.
+                # Kritische Züge werden mit denselben gewählten
+                # Suchgrenzen und derselben Variantenanzahl bestätigt.
                 needs_critical_search = (
                     classification in {
                         "mistake",
@@ -314,21 +373,17 @@ def analyze_game(game_id: int) -> None:
 
                 if needs_critical_search:
                     try:
-                        critical_seconds = float(
-                            os.getenv("STOCKFISH_CRITICAL_SECONDS", "0.75")
-                        )
-                        critical_seconds = max(0.25, min(2.0, critical_seconds))
-                        critical_limit = chess.engine.Limit(
-                            time=critical_seconds
-                        )
-
-                        deeper_before_info = engine.analyse(
+                        deeper_before_info = analyse_primary_line(
+                            engine,
                             board_before_move,
-                            critical_limit,
+                            limit,
+                            multipv,
                         )
-                        deeper_after_info = engine.analyse(
+                        deeper_after_info = analyse_primary_line(
+                            engine,
                             board,
-                            critical_limit,
+                            limit,
+                            multipv,
                         )
 
                         before_info = deeper_before_info
@@ -391,6 +446,8 @@ def analyze_game(game_id: int) -> None:
                             before_info=before_info,
                             after_info=after_info,
                             engine=engine,
+                            special_search_limit=limit,
+                            special_multipv=multipv,
                         )
                     except Exception as exc:
                         # Die Grundanalyse bleibt gültig, wenn eine
