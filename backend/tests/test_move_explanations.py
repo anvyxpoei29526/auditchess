@@ -162,6 +162,38 @@ class MoveExplanationTests(unittest.TestCase):
         self.assertIn("Königssicherheit", explanation)
 
 
+    def test_developing_knight_explains_activity_and_centre_control(self):
+        before_fen = chess.STARTING_FEN
+        before_board = chess.Board(before_fen)
+        played = chess.Move.from_uci("g1f3")
+        self.assertIn(played, before_board.legal_moves)
+
+        after_board = before_board.copy(stack=False)
+        after_board.push(played)
+
+        explanation = build_move_explanation(
+            classification="best",
+            before_fen=before_fen,
+            after_fen=after_board.fen(),
+            move_number=1,
+            mover_is_white=True,
+            played_move_uci=played.uci(),
+            played_move_san="Nf3",
+            best_move_san="Nf3",
+            opponent_best_move_san=None,
+            opponent_pv=None,
+            opponent_pv_san=None,
+            before_cp_for_mover=0,
+            after_cp_for_mover=0,
+            before_mate_for_mover=None,
+            after_mate_for_mover=None,
+        )
+
+        self.assertIsNotNone(explanation)
+        self.assertIn("entwickelst du den Springer", explanation)
+        self.assertIn("Kontrolle über das Zentrum", explanation)
+
+
     def test_ordinary_move_does_not_get_a_blunder_explanation(self):
         explanation = build_move_explanation(
             classification="good",
