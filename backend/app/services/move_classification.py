@@ -412,12 +412,11 @@ def _has_delayed_material_gain(
                 return False
 
             board.push(move)
-            if (
-                index + 1 >= minimum_plies
-                and _material_balance(board, mover) - starting_balance
-                >= minimum_gain_cp
-            ):
-                return True
+            material_gain = _material_balance(board, mover) - starting_balance
+            if material_gain >= minimum_gain_cp:
+                # Der erste belegbare Materialgewinn muß selbst erst nach
+                # der verlangten Anzahl Halbzüge auftreten.
+                return index + 1 >= minimum_plies
 
         return False
     except (ValueError, TypeError, IndexError):
