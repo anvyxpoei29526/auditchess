@@ -326,6 +326,7 @@ export default function SandboxPage() {
       const chess = new Chess(fenDraft.trim());
       const nextFen = chess.fen();
       setGameFen(nextFen);
+      setFenDraft(nextFen);
       setPositionHistory([nextFen]);
       setMoveHistory([]);
       setEditorSquares(parseFenPieces(nextFen));
