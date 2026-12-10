@@ -271,6 +271,8 @@ def _best_move_gap_cp(
     before_fen: str | None,
     played_move: str,
     engine,
+    search_limit: chess.engine.Limit | None = None,
+    multipv: int = 3,
 ) -> int | None:
     """
     Prüft mit einer vertieften MultiPV-Suche, wie deutlich der Zug
@@ -280,13 +282,18 @@ def _best_move_gap_cp(
         return None
 
     try:
-        seconds = float(os.getenv("STOCKFISH_GREAT_SECONDS", "0.50"))
-        seconds = max(0.30, min(1.5, seconds))
+        if search_limit is None:
+            seconds = float(os.getenv("STOCKFISH_GREAT_SECONDS", "0.50"))
+            seconds = max(0.30, min(1.5, seconds))
+            search_limit = chess.engine.Limit(time=seconds)
+
         board = chess.Board(before_fen)
         lines = engine.analyse(
             board,
-            chess.engine.Limit(time=seconds),
-            multipv=3,
+            search_limit,
+            # Die Auszeichnung braucht wenigstens zwei verschiedene
+            # Kandidaten, selbst wenn die Hauptsuche nur einen anfordert.
+            multipv=max(2, min(3, int(multipv))),
         )
 
         if not isinstance(lines, list) or len(lines) < 2:
@@ -454,6 +461,8 @@ def classify_move(
     before_info: dict | None = None,
     engine=None,
     book_dir: str | Path | None = None,
+    special_search_limit: chess.engine.Limit | None = None,
+    special_multipv: int = 3,
 ) -> str:
     """
     AuditChess-Klassifikation.
@@ -480,6 +489,8 @@ def classify_move(
             before_fen=before_fen,
             played_move=played_move,
             engine=engine,
+            search_limit=special_search_limit,
+            multipv=special_multipv,
         )
         if is_best
         else None
