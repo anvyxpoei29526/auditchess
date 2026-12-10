@@ -190,6 +190,23 @@ function statusColor(status: string) {
   return "text-amber-400";
 }
 
+
+const CLASSIFICATION_ICONS: Record<string, string> = {
+  book: "▤",
+  brilliant: "✦",
+  great: "★",
+  best: "✓",
+  excellent: "◆",
+  good: "●",
+  inaccuracy: "△",
+  mistake: "!",
+  blunder: "‼",
+  missed_mate: "♔",
+  miss: "↗",
+  forced_loss: "−",
+  unclassified: "○",
+};
+
 function classificationLabel(value: string) {
   const labels: Record<string, string> = {
     book: "Eröffnungszug",
@@ -1252,7 +1269,11 @@ export default function Home() {
   const ownGameAccuracy =
     userColor === "white" ? whiteGameAccuracy : blackGameAccuracy;
 
-  const gameClassificationCounts = moves.reduce<Record<string, number>>(
+  const ownGameMoves = moves.filter(
+    (move) => move.color === userColor
+  );
+
+  const gameClassificationCounts = ownGameMoves.reduce<Record<string, number>>(
     (counts, move) => {
       const category = move.classification || "unclassified";
       counts[category] = (counts[category] ?? 0) + 1;
@@ -1261,7 +1282,7 @@ export default function Home() {
     {}
   );
 
-  const classifiedGameMoves = moves.filter(
+  const classifiedGameMoves = ownGameMoves.filter(
     (move) => move.classification !== "unclassified"
   ).length;
 
@@ -2139,7 +2160,7 @@ export default function Home() {
 
                     <div className="mt-3">
                       <div className="mb-2 text-xs font-semibold text-slate-300">
-                        Verteilung der Zugarten
+                        Verteilung der Zugarten · eigene Züge ({userColor === "white" ? "Weiß" : "Schwarz"})
                       </div>
 
                       <div className="flex flex-wrap gap-2">
@@ -2149,8 +2170,12 @@ export default function Home() {
                           .map(([category, count]) => (
                             <span
                               key={category}
-                              className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-300"
+                              title={classificationLabel(category)}
+                              className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-300"
                             >
+                              <span aria-hidden="true" className="inline-flex w-3.5 justify-center text-xs font-bold text-emerald-300">
+                                {CLASSIFICATION_ICONS[category] ?? "·"}
+                              </span>
                               {classificationLabel(category)}: {count}
                             </span>
                           ))}
