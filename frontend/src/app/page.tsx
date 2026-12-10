@@ -216,8 +216,67 @@ type AnalysisMoveContext = {
   evaluationBeforeCp: number | null;
   mateBeforeWhite: number | null;
   bestMoveUci: string | null;
+  beforeFen: string;
+  playedMoveSan: string;
+  bestPvSan: string | null;
 };
 
+
+const LOCAL_MATERIAL_VALUES: Record<string, number> = {
+  p: 100,
+  n: 320,
+  b: 330,
+  r: 500,
+  q: 900,
+  k: 0,
+};
+
+function materialDeltaFromSanLine(
+  beforeFen: string,
+  sanLine: string | null
+): number | null {
+  if (!sanLine) return null;
+
+  try {
+    const board = new Chess(beforeFen);
+    const mover = board.turn();
+
+    const balance = (position: Chess) => {
+      let own = 0;
+      let opponent = 0;
+
+      for (const row of position.board()) {
+        for (const piece of row) {
+          if (!piece) continue;
+          const value = LOCAL_MATERIAL_VALUES[piece.type] ?? 0;
+          if (piece.color === mover) own += value;
+          else opponent += value;
+        }
+      }
+
+      return own - opponent;
+    };
+
+    const startingBalance = balance(board);
+    const sans = sanLine.trim().split(/\\s+/).filter(Boolean);
+    let appliedPlies = 0;
+
+    for (const san of sans.slice(0, 12)) {
+      try {
+        const played = board.move(san);
+        if (!played) break;
+        appliedPlies += 1;
+      } catch {
+        break;
+      }
+    }
+
+    if (appliedPlies < 4) return null;
+    return balance(board) - startingBalance;
+  } catch {
+    return null;
+  }
+}
 
 function classifyLocalAnalysisMove(
   context: AnalysisMoveContext | null,
@@ -257,6 +316,29 @@ function classifyLocalAnalysisMove(
 
   if (afterMateForMover !== null && afterMateForMover < 0) {
     return "blunder";
+  }
+
+  // Verpasste Materialchance vor einer bloßen Bewertung als "gut" prüfen.
+  // Dazu wird der beste PV-Zweig vor dem Zug mit dem gespielten Zug samt
+  // stärkster gegnerischer Antwort nach dem Zug verglichen.
+  if (context.beforeFen && context.bestPvSan && context.playedMoveSan) {
+    const bestGain = materialDeltaFromSanLine(
+      context.beforeFen,
+      context.bestPvSan
+    );
+    const playedGain = materialDeltaFromSanLine(
+      context.beforeFen,
+      [context.playedMoveSan, after.pv_san ?? ""].filter(Boolean).join(" ")
+    );
+
+    if (
+      bestGain !== null &&
+      playedGain !== null &&
+      bestGain >= 100 &&
+      bestGain - playedGain >= 150
+    ) {
+      return "miss";
+    }
   }
 
   if (afterMateForMover !== null && afterMateForMover > 0) {
@@ -1135,6 +1217,9 @@ export default function Home() {
         evaluationBeforeCp,
         mateBeforeWhite,
         bestMoveUci,
+        beforeFen: boardFen,
+        playedMoveSan: playedMove.san,
+        bestPvSan: positionAnalysis?.pv_san ?? null,
       });
 
       setAnalysisLastMoveClassification("unclassified");
