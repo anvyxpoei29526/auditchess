@@ -1324,11 +1324,11 @@ export default function SandboxPage() {
               <div className="mt-3 grid grid-cols-2 gap-2">
                 <label className="text-xs text-slate-400">
                   Weiß
-                  <input value={whiteName} onChange={(event) => { setWhiteName(event.target.value); setSavedGameId(null); setSaveError(""); }} maxLength={120} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white" />
+                  <input value={whiteName} onChange={(event) => { setWhiteName(event.target.value); setSaveError(""); }} maxLength={120} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white" />
                 </label>
                 <label className="text-xs text-slate-400">
                   Schwarz
-                  <input value={blackName} onChange={(event) => { setBlackName(event.target.value); setSavedGameId(null); setSaveError(""); }} maxLength={120} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white" />
+                  <input value={blackName} onChange={(event) => { setBlackName(event.target.value); setSaveError(""); }} maxLength={120} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white" />
                 </label>
               </div>
               <button type="button" onClick={() => void saveGamePermanently()} disabled={savingGame || ratingLoading || engineThinking || savedGameId !== null || moveHistory.length === 0 || !whiteName.trim() || !blackName.trim()} className="mt-3 w-full rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-40">
