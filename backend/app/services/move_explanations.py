@@ -76,6 +76,15 @@ def _material_loss_from_line(
             moving_id = piece_ids.pop(move.from_square, None)
             san = board.san(move)
 
+            rook_id = None
+            rook_to = None
+            if board.is_castling(move):
+                rank = chess.square_rank(move.from_square)
+                king_side = move.to_square > move.from_square
+                rook_from = chess.square(7 if king_side else 0, rank)
+                rook_to = chess.square(5 if king_side else 3, rank)
+                rook_id = piece_ids.pop(rook_from, None)
+
             captured_square = (
                 _capture_square(board, move)
                 if board.is_capture(move)
@@ -111,6 +120,8 @@ def _material_loss_from_line(
             board.push(move)
             if moving_id is not None:
                 piece_ids[move.to_square] = moving_id
+            if rook_id is not None and rook_to is not None:
+                piece_ids[rook_to] = rook_id
 
         material_delta = _material_balance(board, mover) - starting_balance
         if material_delta > -100:
