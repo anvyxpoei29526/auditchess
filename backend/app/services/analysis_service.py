@@ -295,7 +295,7 @@ def analyze_game(game_id: int) -> None:
                 # Das spart Rechenzeit bei normalen Zügen und vertieft
                 # gerade die Fehler, deren Erklärung entscheidend ist.
                 needs_critical_search = (
-                    classification in {"mistake", "blunder"}
+                    classification in {"mistake", "blunder", "miss"}
                     or (
                         before_mate_for_mover is not None
                         and before_mate_for_mover > 0
@@ -416,6 +416,8 @@ def analyze_game(game_id: int) -> None:
                     ),
                     before_mate_for_mover=before_mate_for_mover,
                     after_mate_for_mover=after_mate_for_mover,
+                    best_pv=pv,
+                    best_pv_san=pv_san,
                 )
 
                 candidates = detect_tactical_motifs(
