@@ -392,6 +392,7 @@ def analyze_game(
                         "mistake",
                         "blunder",
                         "miss",
+                        "great",
                         "brilliant",
                     }
                     or (
