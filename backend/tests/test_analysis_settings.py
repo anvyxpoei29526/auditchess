@@ -5,6 +5,7 @@ import chess
 from app.services.analysis_service import (
     analyse_primary_line,
     build_analysis_limit,
+    is_analysis_job_owner,
 )
 from app.services.move_classification import _best_move_gap_cp
 
@@ -141,6 +142,21 @@ class AnalysisSettingsTests(unittest.TestCase):
         self.assertEqual(gap, 350)
         self.assertIs(engine.last_limit, limit)
         self.assertEqual(engine.last_multipv, 2)
+
+
+class AnalysisJobOwnershipTests(unittest.TestCase):
+    def test_current_job_owns_game_when_ids_match(self):
+        self.assertTrue(is_analysis_job_owner("job-new", "job-new"))
+
+    def test_superseded_job_loses_write_permission(self):
+        self.assertFalse(is_analysis_job_owner("job-new", "job-old"))
+
+    def test_job_without_rq_context_keeps_direct_call_compatibility(self):
+        self.assertTrue(is_analysis_job_owner("job-current", None))
+
+    def test_worker_can_claim_game_before_api_stores_job_id(self):
+        self.assertTrue(is_analysis_job_owner(None, "job-current"))
+
 
 
 if __name__ == "__main__":
