@@ -15,9 +15,13 @@ class MoveExplanationTests(unittest.TestCase):
             chess.Move.from_uci("f2g3"),
         ]
 
+        after_board = chess.Board(before_fen)
+        after_board.push(chess.Move.from_uci("a2a3"))
+
         explanation = build_move_explanation(
             classification="blunder",
             before_fen=before_fen,
+            after_fen=after_board.fen(),
             move_number=18,
             mover_is_white=True,
             played_move_uci="a2a3",
@@ -55,9 +59,13 @@ class MoveExplanationTests(unittest.TestCase):
             chess.Move.from_uci("f2e3"),
         ]
 
+        after_board = chess.Board(before_fen)
+        after_board.push(chess.Move.from_uci("c4d5"))
+
         explanation = build_move_explanation(
             classification="miss",
             before_fen=before_fen,
+            after_fen=after_board.fen(),
             move_number=18,
             mover_is_white=True,
             played_move_uci="c4d5",
@@ -82,10 +90,49 @@ class MoveExplanationTests(unittest.TestCase):
         self.assertIn("Materialgewinn", explanation)
         self.assertIn("Miss", explanation)
 
+
+    def test_capture_explanation_uses_actual_piece_on_square_after_played_move(self):
+        # Die schwarze Dame steht auf d7; auf f4 steht ein schwarzer Läufer.
+        # Nach ...f5 kann Nxf4 daher nur den Läufer, niemals die Dame schlagen.
+        before_fen = "4k3/3q1p2/8/8/5b2/8/4N3/4K3 b - - 0 7"
+        before_board = chess.Board(before_fen)
+        played_move = chess.Move.from_uci("f7f5")
+        self.assertIn(played_move, before_board.legal_moves)
+        after_board = before_board.copy(stack=False)
+        after_board.push(played_move)
+
+        opponent_pv = [chess.Move.from_uci("e2f4")]
+        self.assertIn(opponent_pv[0], after_board.legal_moves)
+
+        explanation = build_move_explanation(
+            classification="blunder",
+            before_fen=before_fen,
+            after_fen=after_board.fen(),
+            move_number=7,
+            mover_is_white=False,
+            played_move_uci="f7f5",
+            played_move_san="f5",
+            best_move_san="Bd6",
+            opponent_best_move_san="Nxf4",
+            opponent_pv=opponent_pv,
+            opponent_pv_san="Nxf4",
+            before_cp_for_mover=0,
+            after_cp_for_mover=-330,
+            before_mate_for_mover=None,
+            after_mate_for_mover=None,
+        )
+
+        self.assertIsNotNone(explanation)
+        self.assertIn("deinen Läufer auf f4", explanation)
+        self.assertNotIn("deine Dame", explanation)
+        self.assertNotIn("deinen Dame", explanation)
+        self.assertIn("Nach 7... f5", explanation)
+
     def test_ordinary_move_does_not_get_a_blunder_explanation(self):
         explanation = build_move_explanation(
             classification="good",
             before_fen=chess.STARTING_FEN,
+            after_fen=chess.STARTING_FEN,
             move_number=1,
             mover_is_white=True,
             played_move_uci="e2e4",
