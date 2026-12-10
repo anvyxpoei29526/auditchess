@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { Chess } from "chess.js";
+import { Chess, type Square } from "chess.js";
 import type { PieceDropHandlerArgs } from "react-chessboard";
 import { useEffect, useState, type FormEvent } from "react";
 
@@ -492,10 +492,14 @@ export default function PlayersPage() {
 
     try {
       const position = new Chess(currentPuzzle.fen);
+      const movingPiece = position.get(sourceSquare as Square);
+      const isPromotion =
+        movingPiece?.type === "p"
+        && (targetSquare[1] === "1" || targetSquare[1] === "8");
       const played = position.move({
-        from: sourceSquare,
-        to: targetSquare,
-        promotion: "q",
+        from: sourceSquare as Square,
+        to: targetSquare as Square,
+        ...(isPromotion ? { promotion: "q" as const } : {}),
       });
       if (!played) return false;
 
