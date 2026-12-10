@@ -546,6 +546,8 @@ def normalize_chesscom_username(value: str) -> str:
 def chesscom_player_name_variants(username: str) -> list[str]:
     variants = {username.casefold()}
 
+    variants.add(username.replace("_", " ").replace("-", " "))
+
     if username == "magnuscarlsen":
         variants.update({
             "magnus carlsen",
@@ -786,6 +788,43 @@ def store_chesscom_games(
         if already_imported:
             duplicate_count += 1
             continue
+
+        # Bei einem vorangegangenen PGN-Import kann dieselbe Partie bereits
+        # vorhanden sein. Die Chess.com-Site-Adresse ist dann der sichere
+        # Schlüssel, um den vorhandenen Datensatz mit der externen Kennung
+        # zu versehen, statt die Partie ein zweites Mal anzulegen.
+        remote_url = str(remote.get("url") or "").strip()
+        if remote_url.startswith("https://www.chess.com/"):
+            existing_pgn_game = (
+                db.query(Game)
+                .filter(Game.pgn_text.contains(remote_url))
+                .first()
+            )
+
+            if existing_pgn_game is not None:
+                if existing_pgn_game.external_id is None:
+                    try:
+                        matched_end_time = int(remote.get("end_time") or 0)
+                    except (TypeError, ValueError):
+                        matched_end_time = 0
+
+                    existing_pgn_game.source = "chess.com"
+                    existing_pgn_game.source_username = username.lower()
+                    existing_pgn_game.external_id = external_id
+                    existing_pgn_game.external_end_time = matched_end_time
+
+                    try:
+                        db.commit()
+                    except Exception:
+                        db.rollback()
+                        rejected_games.append({
+                            "game_number": index,
+                            "reason": "Vorhandene PGN-Partie konnte nicht mit Chess.com verknüpft werden.",
+                        })
+                        continue
+
+                duplicate_count += 1
+                continue
 
         pgn_text = remote.get("pgn")
 
@@ -1054,13 +1093,58 @@ def refresh_chesscom_games(
     )
 
     if last_end_time is None:
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                "Für diesen Spieler gibt es noch keinen Erstimport. "
-                "Lade zuerst die letzten Partien herunter."
-            ),
+        name_variants = chesscom_player_name_variants(username)
+        existing_player_game = (
+            db.query(Game.id)
+            .filter(
+                or_(
+                    func.lower(Game.source_username) == username,
+                    func.lower(Game.white).in_(name_variants),
+                    func.lower(Game.black).in_(name_variants),
+                )
+            )
+            .first()
         )
+
+        if existing_player_game is None:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Für diesen Spieler gibt es noch keinen Erstimport "
+                    "und keine lokal gespeicherten Partien. Lade zuerst "
+                    "die letzten Partien herunter."
+                ),
+            )
+
+        # Vorhandene lokale Partien erlauben den ersten Abgleich mit
+        # Chess.com. Dabei werden PGNs mit passender Site-Adresse verknüpft.
+        remote_games = fetch_recent_chesscom_games(username, request.count)
+        if not remote_games:
+            raise HTTPException(
+                status_code=404,
+                detail="Für diesen Spieler wurden keine PGN-Partien gefunden.",
+            )
+
+        imported, rejected, started, duplicates = store_chesscom_games(
+            username,
+            remote_games,
+            db,
+        )
+
+        return {
+            "username": username,
+            "imported_count": len(imported),
+            "started_count": started,
+            "duplicate_count": duplicates,
+            "rejected_games": rejected,
+            "games": imported,
+            "message": (
+                f"Erstsynchronisierung abgeschlossen: "
+                f"{len(imported)} neue Partie(n) importiert, "
+                f"{duplicates} vorhandene Partie(n) abgeglichen; "
+                f"{started} Analyseaufträge gestartet."
+            ),
+        }
 
     known_rows = (
         db.query(Game.external_id)
