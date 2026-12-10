@@ -831,6 +831,7 @@ def store_chesscom_games(
         # Fallback für PGN-Importe ohne Chess.com-Site-Header:
         # Gleiche Spieler, gleiches Datum und identische legale Zugfolge
         # kennzeichnen dieselbe Partie, auch wenn die URL fehlt.
+        fallback_handled = False
         if isinstance(pgn_text, str) and pgn_text.strip():
             try:
                 remote_match_game = chess.pgn.read_game(io.StringIO(pgn_text))
@@ -870,6 +871,7 @@ def store_chesscom_games(
                         if existing_signature != remote_signature:
                             continue
 
+                        fallback_handled = True
                         try:
                             matched_end_time = int(remote.get("end_time") or 0)
                         except (TypeError, ValueError):
@@ -888,19 +890,16 @@ def store_chesscom_games(
                                 "game_number": index,
                                 "reason": "Vergleichbare PGN-Partie konnte nicht mit Chess.com verknüpft werden.",
                             })
-                            break
-
-                        duplicate_count += 1
+                        else:
+                            duplicate_count += 1
                         break
-                    else:
-                        existing_pgn_game = None
-
-                    if existing_pgn_game is not None and existing_pgn_game.external_id == external_id:
-                        continue
             except Exception:
                 # Die reguläre PGN-Prüfung weiter unten liefert die
                 # maßgebliche Fehlermeldung für fehlerhafte Importdaten.
                 pass
+
+        if fallback_handled:
+            continue
 
         if not isinstance(pgn_text, str) or not pgn_text.strip():
             rejected_games.append({
