@@ -398,6 +398,7 @@ def analyze_game(game_id: int) -> None:
                 explanation = build_move_explanation(
                     classification=classification,
                     before_fen=fen_before,
+                    after_fen=fen_after,
                     move_number=(index // 2) + 1,
                     mover_is_white=(mover == chess.WHITE),
                     played_move_uci=played_uci,
