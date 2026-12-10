@@ -74,10 +74,12 @@ class PuzzleReplyRequest(BaseModel):
 
 class PositionSequenceAnalysisRequest(BaseModel):
     fens: list[str] = Field(min_length=2, max_length=161)
+    moves_uci: list[str] | None = Field(default=None, max_length=160)
     limit_mode: Literal["time", "depth", "nodes"] = "time"
     seconds: float = Field(default=0.25, ge=0.1, le=30.0)
     depth: int = Field(default=18, ge=1, le=60)
     nodes: int = Field(default=250000, ge=10000, le=100000000)
+    multipv: int = Field(default=1, ge=1, le=3)
 
 
 class SandboxGameSaveRequest(BaseModel):
@@ -1655,9 +1657,17 @@ def analyze_position(request: PositionAnalysisRequest):
 @app.post("/api/analyze/sequence")
 def analyze_position_sequence(request: PositionSequenceAnalysisRequest):
     """
-    Bewertet eine Reihe legaler Stellungen mit einem einzigen Stockfish-Prozess.
+    Bewertet legale Stellungen mit Stockfish und kann – bei mitgelieferten
+    UCI-Zügen – dieselbe Zugklassifikation wie die gespeicherte Partieanalyse liefern.
     Die Route verändert keine gespeicherten Partien.
     """
+    from app.services.analysis_service import (
+        analyse_primary_line,
+        classify_move,
+        score_in_white_cp,
+    )
+    from app.services.tactical_advanced import build_previous_capture_context
+
     boards = []
     for fen in request.fens:
         try:
@@ -1675,6 +1685,39 @@ def analyze_position_sequence(request: PositionSequenceAnalysisRequest):
             )
         boards.append(board)
 
+    if request.moves_uci is not None:
+        if len(request.moves_uci) != len(boards) - 1:
+            raise HTTPException(
+                status_code=422,
+                detail="Die Anzahl der übermittelten Züge passt nicht zur Stellungsfolge.",
+            )
+        for index, uci in enumerate(request.moves_uci):
+            try:
+                move = chess.Move.from_uci(uci)
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Der Zug {index + 1} enthält keine gültige UCI-Notation.",
+                ) from exc
+            before_board = boards[index]
+            if move not in before_board.legal_moves:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Der Zug {index + 1} ist in der übermittelten Stellung nicht legal.",
+                )
+            replay = before_board.copy(stack=False)
+            replay.push(move)
+            after_board = boards[index + 1]
+            if (
+                replay.board_fen() != after_board.board_fen()
+                or replay.turn != after_board.turn
+                or replay.castling_rights != after_board.castling_rights
+            ):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Der Zug {index + 1} stimmt nicht mit der folgenden Stellung überein.",
+                )
+
     if request.limit_mode == "depth":
         search_limit = chess.engine.Limit(depth=request.depth)
     elif request.limit_mode == "nodes":
@@ -1688,6 +1731,8 @@ def analyze_position_sequence(request: PositionSequenceAnalysisRequest):
     hash_mb = max(16, int(os.getenv("STOCKFISH_HASH_MB", "512")))
 
     positions = []
+    move_ratings = []
+    position_infos = []
     try:
         with chess.engine.SimpleEngine.popen_uci(
             engine_path,
@@ -1697,33 +1742,39 @@ def analyze_position_sequence(request: PositionSequenceAnalysisRequest):
             stockfish.configure({"Threads": threads, "Hash": hash_mb})
 
             for board in boards:
-                if board.is_checkmate():
-                    positions.append({
-                        "fen": board.fen(),
-                        "evaluation_cp_white": None,
-                        "mate_white": -1 if board.turn == chess.WHITE else 1,
-                        "best_move_uci": None,
-                        "best_move_san": None,
-                        "pv_san": None,
-                        "depth": None,
-                        "nodes": None,
-                    })
-                    continue
-
                 if board.is_game_over():
-                    positions.append({
-                        "fen": board.fen(),
-                        "evaluation_cp_white": 0,
-                        "mate_white": None,
-                        "best_move_uci": None,
-                        "best_move_san": None,
-                        "pv_san": None,
-                        "depth": None,
-                        "nodes": None,
-                    })
+                    if board.is_checkmate():
+                        evaluation = {
+                            "fen": board.fen(),
+                            "evaluation_cp_white": None,
+                            "mate_white": -1 if board.turn == chess.WHITE else 1,
+                            "best_move_uci": None,
+                            "best_move_san": None,
+                            "pv_san": None,
+                            "depth": None,
+                            "nodes": None,
+                        }
+                    else:
+                        evaluation = {
+                            "fen": board.fen(),
+                            "evaluation_cp_white": 0,
+                            "mate_white": None,
+                            "best_move_uci": None,
+                            "best_move_san": None,
+                            "pv_san": None,
+                            "depth": None,
+                            "nodes": None,
+                        }
+                    positions.append(evaluation)
+                    position_infos.append(None)
                     continue
 
-                info = stockfish.analyse(board, search_limit)
+                info = analyse_primary_line(
+                    stockfish,
+                    board,
+                    search_limit,
+                    request.multipv,
+                )
                 score = info.get("score")
                 score_white = score.pov(chess.WHITE) if score is not None else None
                 pv = info.get("pv") or []
@@ -1748,14 +1799,91 @@ def analyze_position_sequence(request: PositionSequenceAnalysisRequest):
                     "depth": info.get("depth"),
                     "nodes": info.get("nodes"),
                 })
+                position_infos.append(info)
 
+            if request.moves_uci is not None:
+                for index, uci in enumerate(request.moves_uci):
+                    before_board = boards[index]
+                    mover = before_board.turn
+                    played = chess.Move.from_uci(uci)
+                    before_info = position_infos[index]
+                    after_info = position_infos[index + 1]
+
+                    if before_info is None or after_info is None:
+                        move_ratings.append({
+                            "classification": "unclassified",
+                            "evaluation_loss_cp": None,
+                            "best_move_san": positions[index]["best_move_san"],
+                            "opponent_best_move_san": positions[index + 1]["best_move_san"],
+                            "evaluation_before_cp": positions[index]["evaluation_cp_white"],
+                            "evaluation_after_cp": positions[index + 1]["evaluation_cp_white"],
+                            "mate_before_white": positions[index]["mate_white"],
+                            "mate_after_white": positions[index + 1]["mate_white"],
+                        })
+                        continue
+
+                    before_cp = score_in_white_cp(before_info)
+                    after_cp = score_in_white_cp(after_info)
+                    before_mate_for_mover = before_info["score"].pov(mover).mate()
+                    after_mate_for_mover = after_info["score"].pov(mover).mate()
+
+                    if before_cp is not None and after_cp is not None:
+                        loss_cp = max(
+                            0,
+                            int(
+                                before_cp - after_cp
+                                if mover == chess.WHITE
+                                else after_cp - before_cp
+                            ),
+                        )
+                    else:
+                        loss_cp = 0
+
+                    before_pv = before_info.get("pv") or []
+                    best_move = before_pv[0] if before_pv else None
+                    best_uci = best_move.uci() if best_move else None
+
+                    classification = classify_move(
+                        loss_cp,
+                        uci,
+                        best_uci,
+                        before_mate_for_mover,
+                        after_mate_for_mover,
+                        before_cp=before_cp,
+                        after_cp=after_cp,
+                        before_fen=before_board.fen(),
+                        mover_is_white=(mover == chess.WHITE),
+                        before_info=before_info,
+                        after_info=after_info,
+                        engine=stockfish,
+                        special_search_limit=search_limit,
+                        special_multipv=request.multipv,
+                        previous_capture_context=build_previous_capture_context(before_board),
+                    )
+
+                    move_ratings.append({
+                        "classification": classification,
+                        "evaluation_loss_cp": loss_cp,
+                        "best_move_san": positions[index]["best_move_san"],
+                        "opponent_best_move_san": positions[index + 1]["best_move_san"],
+                        "evaluation_before_cp": before_cp,
+                        "evaluation_after_cp": after_cp,
+                        "mate_before_white": positions[index]["mate_white"],
+                        "mate_after_white": positions[index + 1]["mate_white"],
+                    })
+
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(
             status_code=503,
             detail=f"Stockfish konnte die Zugfolge nicht bewerten: {exc}",
         ) from exc
 
-    return {"positions": positions}
+    result = {"positions": positions}
+    if request.moves_uci is not None:
+        result["move_ratings"] = move_ratings
+    return result
 
 
 @app.post("/api/games/sandbox")
