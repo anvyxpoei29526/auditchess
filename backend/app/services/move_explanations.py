@@ -104,6 +104,198 @@ def _played_capture_detail(
         return None
 
 
+
+def _king_safety_profile(
+    board: chess.Board,
+    color: chess.Color,
+) -> dict[str, int] | None:
+    """Misst den unmittelbaren Bauernschirm und gegnerischen Druck am König."""
+    king_square = board.king(color)
+    if king_square is None:
+        return None
+
+    king_file = chess.square_file(king_square)
+    king_rank = chess.square_rank(king_square)
+    forward = 1 if color == chess.WHITE else -1
+    shield_pawns = 0
+
+    for rank_offset in (1, 2):
+        rank = king_rank + forward * rank_offset
+        if not 0 <= rank < 8:
+            continue
+        for file_offset in (-1, 0, 1):
+            file_index = king_file + file_offset
+            if not 0 <= file_index < 8:
+                continue
+            piece = board.piece_at(chess.square(file_index, rank))
+            if piece == chess.Piece(chess.PAWN, color):
+                shield_pawns += 1
+
+    zone = set()
+    for file_offset in (-1, 0, 1):
+        for rank_offset in (-1, 0, 1):
+            file_index = king_file + file_offset
+            rank = king_rank + rank_offset
+            if 0 <= file_index < 8 and 0 <= rank < 8:
+                zone.add(chess.square(file_index, rank))
+
+    enemy_attackers = set()
+    attacked_zone_squares = 0
+    for square in zone:
+        if board.is_attacked_by(not color, square):
+            attacked_zone_squares += 1
+            enemy_attackers.update(board.attackers(not color, square))
+
+    return {
+        "shield_pawns": shield_pawns,
+        "enemy_attackers": len(enemy_attackers),
+        "attacked_zone_squares": attacked_zone_squares,
+    }
+
+
+def _central_control_count(board: chess.Board, color: chess.Color) -> int:
+    """Zählt angegriffene Felder im Kernzentrum."""
+    central_squares = (
+        chess.D4,
+        chess.E4,
+        chess.D5,
+        chess.E5,
+    )
+    return sum(
+        1 for square in central_squares
+        if board.attackers(color, square)
+    )
+
+
+def _rook_file_status(
+    board: chess.Board,
+    color: chess.Color,
+    square: chess.Square,
+) -> str | None:
+    file_mask = chess.BB_FILES[chess.square_file(square)]
+    own_pawns = bool(board.pieces(chess.PAWN, color) & file_mask)
+    enemy_pawns = bool(board.pieces(chess.PAWN, not color) & file_mask)
+    if own_pawns:
+        return None
+    return "halb offene" if enemy_pawns else "offene"
+
+
+def _build_positional_explanation(
+    *,
+    before_fen: str,
+    after_fen: str,
+    move_number: int,
+    mover_is_white: bool,
+    played_move_uci: str,
+    played_move_san: str,
+) -> str | None:
+    """
+    Beschreibt nur Stellungsverbesserungen, die sich aus beiden Stellungen
+    konkret ablesen lassen. Die Regeln ersetzen keine Engine-Bewertung.
+    """
+    try:
+        before = chess.Board(before_fen)
+        after = chess.Board(after_fen)
+        move = chess.Move.from_uci(played_move_uci)
+        if not before.is_valid() or not after.is_valid() or move not in before.legal_moves:
+            return None
+
+        replay = before.copy(stack=False)
+        color = before.turn
+        piece = before.piece_at(move.from_square)
+        if piece is None:
+            return None
+        replay.push(move)
+        if (
+            replay.board_fen() != after.board_fen()
+            or replay.turn != after.turn
+            or replay.castling_rights != after.castling_rights
+        ):
+            return None
+
+        side_prefix = f"{move_number}." if mover_is_white else f"{move_number}..."
+        move_label = f"{side_prefix} {played_move_san}"
+        parts: list[str] = []
+
+        if piece.piece_type == chess.KING:
+            before_safety = _king_safety_profile(before, color)
+            after_safety = _king_safety_profile(after, color)
+            if before_safety and after_safety:
+                before_shield = before_safety["shield_pawns"]
+                after_shield = after_safety["shield_pawns"]
+                before_pressure = before_safety["attacked_zone_squares"]
+                after_pressure = after_safety["attacked_zone_squares"]
+                is_castling = before.is_castling(move)
+
+                if (
+                    after_shield >= 2
+                    and (
+                        after_shield > before_shield
+                        or after_pressure < before_pressure
+                        or is_castling
+                    )
+                ):
+                    if is_castling:
+                        parts.append(
+                            f"Mit {move_label} rochierst du und bringst den König "
+                            f"auf den Flügel hinter einen Bauernschirm aus "
+                            f"{after_shield} eigenen Bauern."
+                        )
+                    else:
+                        parts.append(
+                            f"Mit {move_label} zieht der König auf "
+                            f"{chess.square_name(move.to_square)} in den Schutz "
+                            f"eigener Bauern. Sein unmittelbarer Bauernschirm "
+                            f"wächst von {before_shield} auf {after_shield} Bauern."
+                        )
+
+                    if after_pressure < before_pressure:
+                        parts.append(
+                            f"Zugleich sinkt die Zahl der vom Gegner angegriffenen "
+                            f"Felder im direkten Königsumfeld von {before_pressure} "
+                            f"auf {after_pressure}."
+                        )
+                    parts.append(
+                        "Der Zug verbessert damit konkret die Königssicherheit, "
+                        "ohne daß dafür ein unmittelbarer Materialgewinn nötig ist."
+                    )
+
+        if piece.piece_type in {chess.KNIGHT, chess.BISHOP}:
+            home_squares = (
+                {chess.B1, chess.G1, chess.C1, chess.F1}
+                if color == chess.WHITE
+                else {chess.B8, chess.G8, chess.C8, chess.F8}
+            )
+            if move.from_square in home_squares:
+                piece_name = PIECE_NAMES[piece.piece_type]
+                parts.append(
+                    f"Mit {move_label} entwickelst du den {piece_name} "
+                    f"aus seiner Ausgangsstellung auf ein aktiveres Feld."
+                )
+
+        before_central = _central_control_count(before, color)
+        after_central = _central_control_count(after, color)
+        if after_central > before_central:
+            parts.append(
+                f"Der Zug stärkt außerdem deine Kontrolle über das Zentrum: "
+                f"Du greifst nun {after_central} der vier zentralen Felder an, "
+                f"zuvor waren es {before_central}."
+            )
+
+        if piece.piece_type == chess.ROOK:
+            before_file = _rook_file_status(before, color, move.from_square)
+            after_file = _rook_file_status(after, color, move.to_square)
+            if after_file and after_file != before_file:
+                parts.append(
+                    f"Der Turm gelangt auf eine {after_file} Linie. "
+                    "Dort versperren keine eigenen Bauern seinen Wirkungsweg."
+                )
+
+        return " ".join(parts) if parts else None
+
+    except (ValueError, TypeError, IndexError):
+        return None
+
 def _build_miss_explanation(
     *,
     before_fen: str,
@@ -346,6 +538,15 @@ def build_move_explanation(
         )
 
     if classification not in {"mistake", "blunder"}:
+        if classification in {"book", "best", "excellent", "good", "great", "brilliant"}:
+            return _build_positional_explanation(
+                before_fen=before_fen,
+                after_fen=after_fen,
+                move_number=move_number,
+                mover_is_white=mover_is_white,
+                played_move_uci=played_move_uci,
+                played_move_san=played_move_san,
+            )
         return None
 
     side_prefix = f"{move_number}." if mover_is_white else f"{move_number}..."
