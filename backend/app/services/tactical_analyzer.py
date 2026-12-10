@@ -197,9 +197,9 @@ def detect_tactical_motifs(
             "target_squares": chess.square_name(target_square),
             "confidence": "candidate",
             "description": (
-                f"Die gegnerische {PIECE_NAMES[attacker_piece.piece_type]} "
+                f"Die Angreiferfigur ({PIECE_NAMES[attacker_piece.piece_type]}) "
                 f"auf {chess.square_name(attacker_square)} greift die "
-                f"{PIECE_NAMES[target_piece.piece_type]} auf "
+                f"Figur ({PIECE_NAMES[target_piece.piece_type]}) auf "
                 f"{chess.square_name(target_square)} an. Ein legaler "
                 "Schlag ist möglich; nach dem unmittelbaren Schlag "
                 "steht kein legaler Rückschlag bereit. Die Figur ist "
@@ -228,7 +228,7 @@ def detect_tactical_motifs(
             "confidence": "candidate",
             "description": (
                 f"Mit {reply_san} nimmt die gegnerische Seite die "
-                f"{PIECE_NAMES[captured_piece.piece_type]} auf "
+                f"Figur ({PIECE_NAMES[captured_piece.piece_type]}) auf "
                 f"{chess.square_name(captured_square)}. Das ist ein "
                 "konkreter Materialschlag. Entscheidend ist nun, ob "
                 "der schlagende Stein zurückgenommen werden kann oder "
@@ -274,8 +274,8 @@ def detect_tactical_motifs(
             )
             description = (
                 f"{reply_san} zieht eine andere Figur weg und öffnet "
-                f"dadurch die Angriffslinie der {checker_name} auf "
-                f"{chess.square_name(checker_square)} zum König auf "
+                f"dadurch die Linie: Die Figur ({checker_name}) auf "
+                f"{chess.square_name(checker_square)} greift den König auf "
                 f"{chess.square_name(king_square)}. Das ist ein "
                 "aufgedecktes Schach; der König muss zuerst aus dem "
                 "Schach gebracht werden."
@@ -335,7 +335,7 @@ def detect_tactical_motifs(
 
             if reply.to_square in checkers:
                 description = (
-                    f"Der {moving_piece_name} auf "
+                    f"Die Figur ({moving_piece_name}) auf "
                     f"{chess.square_name(reply.to_square)} gibt mit "
                     f"{reply_san} Schach und greift zugleich {target_name} "
                     "an. Der Gegner muss zunächst das Schach beantworten; "
@@ -353,7 +353,7 @@ def detect_tactical_motifs(
 
         elif gives_check:
             description = (
-                f"{reply_san} gibt Schach und der {moving_piece_name} "
+                f"{reply_san} gibt Schach und die Figur ({moving_piece_name}) "
                 f"auf {chess.square_name(reply.to_square)} greift "
                 f"zusätzlich {', '.join(named_targets)} an. Weil das "
                 "Schach zuerst beantwortet werden muss, können diese "
@@ -364,7 +364,7 @@ def detect_tactical_motifs(
 
         else:
             description = (
-                f"Der {moving_piece_name} auf "
+                f"Die Figur ({moving_piece_name}) auf "
                 f"{chess.square_name(reply.to_square)} greift zugleich "
                 f"{', '.join(named_targets)} an. Der Gegner kann nicht "
                 "alle angegriffenen Figuren mit einem einzigen Zug "
@@ -471,7 +471,7 @@ def detect_tactical_motifs(
                             ),
                             "confidence": "candidate",
                             "description": (
-                                f"Der {PIECE_NAMES[attacker_piece.piece_type]} "
+                                f"Die Figur ({PIECE_NAMES[attacker_piece.piece_type]}) "
                                 f"auf {chess.square_name(attacker_square)} "
                                 f"greift auf einer Linie zuerst die "
                                 f"wertvollere Figur ({PIECE_NAMES[front_piece.piece_type]}) "
@@ -541,9 +541,9 @@ def detect_tactical_motifs(
             "target_squares": chess.square_name(square),
             "confidence": "confirmed",
             "description": (
-                f"Der {PIECE_NAMES[pinner_piece.piece_type]} auf "
-                f"{chess.square_name(pinner_square)} fesselt die "
-                f"{PIECE_NAMES[piece.piece_type]} auf "
+                f"Die fesselnde Figur ({PIECE_NAMES[pinner_piece.piece_type]}) auf "
+                f"{chess.square_name(pinner_square)} fesselt die Figur "
+                f"({PIECE_NAMES[piece.piece_type]}) auf "
                 f"{chess.square_name(square)} an den König auf "
                 f"{chess.square_name(king_square)}. Zöge diese Figur "
                 "von der Angriffslinie weg, stünde der eigene König "
