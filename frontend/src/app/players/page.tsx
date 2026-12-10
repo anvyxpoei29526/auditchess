@@ -1286,11 +1286,6 @@ export default function PlayersPage() {
                 </span>
               </div>
 
-              <details className="mt-5 rounded-2xl border border-slate-800 bg-[#0b1423] p-4">
-                <summary className="cursor-pointer text-sm font-semibold text-slate-300 hover:text-white">
-                  Fehlerbeispiele und Lösungen anzeigen ({report.learning_examples.length})
-                </summary>
-                <div className="mt-4">
               {report.learning_examples.length === 0 ? (
                 <p className="mt-6 rounded-xl border border-dashed border-slate-700 p-5 text-sm text-slate-500">
                   Noch keine kritischen Spielerzüge mit verwertbarer Engine-Empfehlung vorhanden.
@@ -1323,14 +1318,17 @@ export default function PlayersPage() {
                         Partie an dieser Stelle öffnen
                         <span aria-hidden="true">→</span>
                       </Link>
-                      <div className="mt-3 grid grid-cols-2 gap-3">
-                        <div className="rounded-xl bg-slate-900/80 p-3">
-                          <div className="text-[11px] text-slate-500">Gespielt</div>
-                          <div className="mt-1 font-mono text-lg font-semibold text-slate-100">
-                            {movePrefix(example.move_number, example.color)} {example.played_move_san}
-                          </div>
+                      <div className="mt-3 rounded-xl bg-slate-900/80 p-3">
+                        <div className="text-[11px] text-slate-500">Gespielt</div>
+                        <div className="mt-1 font-mono text-lg font-semibold text-slate-100">
+                          {movePrefix(example.move_number, example.color)} {example.played_move_san}
                         </div>
-                        <div className="rounded-xl border border-emerald-900/60 bg-emerald-950/20 p-3">
+                      </div>
+                      <details className="mt-3 rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                        <summary className="cursor-pointer text-xs font-semibold text-slate-300 hover:text-white">
+                          Bessere Fortsetzung und Erklärung aufdecken
+                        </summary>
+                        <div className="mt-3 rounded-xl border border-emerald-900/60 bg-emerald-950/20 p-3">
                           <div className="text-[11px] text-emerald-300/70">Bessere Möglichkeit</div>
                           <div className="mt-1 font-mono text-lg font-semibold text-emerald-200">
                             {example.best_move_san
@@ -1338,39 +1336,37 @@ export default function PlayersPage() {
                               : "Nicht hinterlegt"}
                           </div>
                         </div>
-                      </div>
-                      {example.explanation ? (
-                        <p className="mt-3 text-sm leading-6 text-slate-300">
-                          {example.explanation}
-                        </p>
-                      ) : (
-                        <p className="mt-3 text-sm text-slate-500">
-                          Der Zug wich deutlich von der stärksten Engine-Empfehlung ab.
-                        </p>
-                      )}
-                      {(example.best_line_san || example.opponent_line_san) && (
-                        <details className="mt-3 rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-2">
-                          <summary className="cursor-pointer text-xs font-medium text-slate-400 hover:text-slate-200">
-                            Engine-Fortsetzung anzeigen
-                          </summary>
-                          {example.best_line_san && (
-                            <p className="mt-2 text-xs leading-5 text-slate-300">
-                              Beste Variante: <span className="font-mono">{example.best_line_san}</span>
-                            </p>
-                          )}
-                          {example.opponent_line_san && (
-                            <p className="mt-2 text-xs leading-5 text-slate-400">
-                              Nach dem gespielten Zug: <span className="font-mono">{example.opponent_line_san}</span>
-                            </p>
-                          )}
-                        </details>
-                      )}
+                        {example.explanation ? (
+                          <p className="mt-3 text-sm leading-6 text-slate-300">
+                            {example.explanation}
+                          </p>
+                        ) : (
+                          <p className="mt-3 text-sm text-slate-500">
+                            Der Zug wich deutlich von der stärksten Engine-Empfehlung ab.
+                          </p>
+                        )}
+                        {(example.best_line_san || example.opponent_line_san) && (
+                          <details className="mt-3 rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-2">
+                            <summary className="cursor-pointer text-xs font-medium text-slate-400 hover:text-slate-200">
+                              Engine-Fortsetzung anzeigen
+                            </summary>
+                            {example.best_line_san && (
+                              <p className="mt-2 text-xs leading-5 text-slate-300">
+                                Beste Variante: <span className="font-mono">{example.best_line_san}</span>
+                              </p>
+                            )}
+                            {example.opponent_line_san && (
+                              <p className="mt-2 text-xs leading-5 text-slate-400">
+                                Nach dem gespielten Zug: <span className="font-mono">{example.opponent_line_san}</span>
+                              </p>
+                            )}
+                          </details>
+                        )}
+                      </details>
                     </article>
                   ))}
                 </div>
               )}
-                </div>
-              </details>
 
               <details className="mt-5 rounded-2xl border border-slate-800 bg-[#0b1423] p-4">
                 <summary className="cursor-pointer text-sm font-semibold text-slate-300 hover:text-white">
