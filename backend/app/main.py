@@ -1843,6 +1843,7 @@ def analyze_position_sequence(request: PositionSequenceAnalysisRequest):
                         move_ratings.append({
                             "classification": "unclassified",
                             "evaluation_loss_cp": None,
+                            "loss_cp": None,
                             "best_move_san": positions[index]["best_move_san"],
                             "opponent_best_move_san": positions[index + 1]["best_move_san"],
                             "evaluation_before_cp": positions[index]["evaluation_cp_white"],
@@ -1925,6 +1926,7 @@ def analyze_position_sequence(request: PositionSequenceAnalysisRequest):
                     move_ratings.append({
                         "classification": classification,
                         "evaluation_loss_cp": loss_cp,
+                        "loss_cp": loss_cp,
                         "best_move_san": positions[index]["best_move_san"],
                         "opponent_best_move_san": positions[index + 1]["best_move_san"],
                         "evaluation_before_cp": before_cp,
