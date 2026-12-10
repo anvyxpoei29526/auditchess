@@ -195,3 +195,33 @@ class TacticalFinding(Base):
     confidence: Mapped[str] = mapped_column(String(20))
 
     description: Mapped[str] = mapped_column(Text)
+
+
+class PuzzleProgress(Base):
+    __tablename__ = "puzzle_progress"
+
+    __table_args__ = (
+        UniqueConstraint(
+            "player_key",
+            "move_analysis_id",
+            name="uq_player_puzzle_progress",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    player_key: Mapped[str] = mapped_column(String(120), index=True)
+    move_analysis_id: Mapped[int] = mapped_column(
+        ForeignKey("move_analyses.id", ondelete="CASCADE"),
+        index=True,
+    )
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    failed_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    solved: Mapped[bool] = mapped_column(default=False)
+    last_attempt_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    solved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
