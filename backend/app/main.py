@@ -1815,7 +1815,7 @@ def attempt_player_puzzle(
         hash_mb = max(16, int(os.getenv("STOCKFISH_HASH_MB", "256")))
         puzzle_seconds = float(os.getenv("STOCKFISH_PUZZLE_SECONDS", "0.35"))
         puzzle_seconds = max(0.1, min(1.5, puzzle_seconds))
-        tolerance_cp = max(0, min(100, int(os.getenv("STOCKFISH_PUZZLE_TOLERANCE_CP", "35")))
+        tolerance_cp = max(0, min(100, int(os.getenv("STOCKFISH_PUZZLE_TOLERANCE_CP", "35"))))
 
         try:
             with chess.engine.SimpleEngine.popen_uci(
