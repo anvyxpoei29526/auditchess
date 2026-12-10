@@ -1557,7 +1557,8 @@ export default function PlayersPage() {
                         <button
                           type="button"
                           onClick={nextPuzzle}
-                          className="rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-500"
+                          disabled={puzzleBusy}
+                          className="rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-50"
                         >
                           Nächstes Rätsel
                         </button>
