@@ -1586,7 +1586,7 @@ export default function Home() {
             lastMoveClassification: null,
           }]
         : analysisLine.slice(0, analysisLinePly + 1);
-      const fullMoveNumber = Number(boardFen.trim().split(/\\s+/)[5] ?? "1");
+      const fullMoveNumber = Number(boardFen.trim().split(/\s+/)[5] ?? "1");
       const nextSnapshot: AnalysisPositionSnapshot = {
         fen: nextFen,
         moveLabel: `${fullMoveNumber}${playedMove.color === "w" ? "." : "..."} ${playedMove.san}`,
