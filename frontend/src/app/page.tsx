@@ -66,6 +66,7 @@ type Game = {
   white: string;
   black: string;
   result: string;
+  termination?: string | null;
   event: string | null;
   game_date: string | null;
   eco: string | null;
@@ -188,6 +189,33 @@ function statusColor(status: string) {
   if (status === "failed") return "text-red-400";
   if (status === "running") return "text-blue-400";
   return "text-amber-400";
+}
+
+function gameResultLabel(result: string) {
+  if (result === "1-0") return "Weiß gewinnt";
+  if (result === "0-1") return "Schwarz gewinnt";
+  if (result === "1/2-1/2") return "Remis";
+  return "Offene Partie";
+}
+
+function terminationLabel(termination?: string | null) {
+  if (!termination) return null;
+  const labels: Record<string, string> = {
+    resignation: "Aufgabe",
+    resigned: "Aufgabe",
+    timeout: "Zeitüberschreitung",
+    abandoned: "Partie verlassen / abgebrochen",
+    checkmate: "Schachmatt",
+    stalemate: "Patt",
+    agreed_draw: "Remis vereinbart",
+    repetition: "Dreifache Stellungswiederholung",
+    insufficient_material: "Unzureichendes Material",
+    fifty_move_rule: "50-Züge-Regel",
+    rules_infraction: "Regelverstoß",
+    normal: "Reguläres Partieende",
+    unterminated: "Nicht beendet",
+  };
+  return labels[termination.toLowerCase()] ?? termination;
 }
 
 
@@ -1926,9 +1954,14 @@ export default function Home() {
                       {game.white} – {game.black}
                     </div>
 
-                    <div className="mt-1 text-xs text-slate-500">
-                      {game.result} · {game.game_date ?? "Kein Datum"}
+                    <div className="mt-1 text-xs text-slate-400">
+                      {game.result} · {gameResultLabel(game.result)} · {game.game_date ?? "Kein Datum"}
                     </div>
+                    {terminationLabel(game.termination) && (
+                      <div className="mt-1 text-[11px] font-medium text-amber-300">
+                        Partieende: {terminationLabel(game.termination)}
+                      </div>
+                    )}
 
                     <div className="mt-2 grid grid-cols-2 gap-2 text-[10px]">
                       <div className="text-slate-500">
@@ -2017,8 +2050,13 @@ export default function Home() {
                     </h2>
 
                     <p className="mt-1 text-xs text-slate-400">
-                      {selectedGame.event ?? "Schachpartie"} · {selectedGame.result}
+                      {selectedGame.event ?? "Schachpartie"} · {selectedGame.result} · {gameResultLabel(selectedGame.result)}
                     </p>
+                    {terminationLabel(selectedGame.termination) && (
+                      <p className="mt-1 text-xs font-medium text-amber-300">
+                        Partieende: {terminationLabel(selectedGame.termination)}
+                      </p>
+                    )}
 
                     {ownGameAccuracy !== null && (
                       <p className="mt-2 text-xs text-slate-400">
