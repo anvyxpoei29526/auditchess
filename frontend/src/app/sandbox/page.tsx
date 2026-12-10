@@ -1065,6 +1065,21 @@ export default function SandboxPage() {
   const shownHint = hint?.fen === gameFen ? hint : null;
   const hintFrom = shownHint?.best_move_uci?.slice(0, 2);
   const hintTo = shownHint?.best_move_uci?.slice(2, 4);
+  const lastRatedMove = (() => {
+    if (moveRatings.length === 0 || moveRatings.length !== moveHistory.length) return null;
+    try {
+      const replay = new Chess(START_FEN);
+      let destination: Square | null = null;
+      for (const san of moveHistory) {
+        const move = replay.move(san);
+        if (!move) return null;
+        destination = move.to;
+      }
+      return destination ? { square: destination, rating: moveRatings[moveRatings.length - 1] } : null;
+    } catch {
+      return null;
+    }
+  })();
 
   return (
     <main className="min-h-screen bg-gradient-to-b from-[#0b1423] via-[#080d18] to-[#070b14] text-slate-100">
@@ -1150,13 +1165,27 @@ export default function SandboxPage() {
                 options={{
                   position: boardFen,
                   boardOrientation,
-                  allowDragging: editorMode || (!engineThinking && !ratingLoading && !savingGame && !new Chess(gameFen).isGameOver()),
+                  allowDragging: editorMode || (!engineThinking && !ratingLoading && !savingGame && !pendingPromotion && !new Chess(gameFen).isGameOver()),
                   showNotation: true,
                   onPieceDrop: handlePieceDrop,
                   onSquareClick: handleSquareClick,
                   squareRenderer: ({ square, children }) => (
                     <div className="relative h-full w-full">
                       {children}
+                      {!editorMode && lastRatedMove?.square === square && (
+                        <span
+                          title={lastRatedMove.rating.label}
+                          aria-label={lastRatedMove.rating.label}
+                          className={"pointer-events-none absolute right-0.5 top-0.5 z-20 flex h-5 min-w-5 items-center justify-center rounded-full border border-slate-950/80 px-1 text-[10px] font-black leading-none shadow-md sm:h-6 sm:min-w-6 sm:text-xs " + (
+                            lastRatedMove.rating.best ? "bg-emerald-500 text-slate-950" :
+                            lastRatedMove.rating.symbol === "??" || lastRatedMove.rating.symbol === "?" ? "bg-rose-500 text-white" :
+                            lastRatedMove.rating.symbol === "?!" ? "bg-amber-400 text-slate-950" :
+                            "bg-slate-200 text-slate-950"
+                          )}
+                        >
+                          {lastRatedMove.rating.symbol}
+                        </span>
+                      )}
                       {!editorMode && square === selectedSquare && (
                         <span className="pointer-events-none absolute inset-1 z-10 rounded-md ring-4 ring-amber-400/90" />
                       )}
@@ -1345,6 +1374,7 @@ export default function SandboxPage() {
                 {moveHistory.length === 0 ? (
                   <p className="text-xs text-slate-500">Noch keine Züge gespielt.</p>
                 ) : (
+                  <>
                   <div className="flex max-h-64 flex-wrap items-start gap-2 overflow-y-auto">
                     {moveHistory.map((san, index) => {
                       const rating = moveRatings[index];
@@ -1388,6 +1418,7 @@ export default function SandboxPage() {
                   {explanationError && (
                     <p className="mt-2 text-xs text-red-300">{explanationError}</p>
                   )}
+                  </>
                 )}
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   <button type="button" onClick={() => void rateMoves()} disabled={ratingLoading || engineThinking || savingGame || editorMode || moveHistory.length === 0} className="rounded-lg bg-slate-700 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-600 disabled:opacity-40">
