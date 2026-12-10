@@ -112,6 +112,8 @@ type Move = {
   depth: number | null;
   nodes: number | null;
   pv_san: string | null;
+  opponent_best_move_san: string | null;
+  opponent_pv_san: string | null;
   tactical_findings: TacticalFinding[];
 };
 
