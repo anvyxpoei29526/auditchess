@@ -641,6 +641,7 @@ export default function Home() {
   const [games, setGames] = useState<Game[]>([]);
   const [visibleGamesCount, setVisibleGamesCount] = useState(10);
   const [gameNameFilter, setGameNameFilter] = useState("");
+  const [gameFilterLoading, setGameFilterLoading] = useState(false);
   const [showImportTools, setShowImportTools] = useState(false);
   const [selectedGameId, setSelectedGameId] = useState<number | null>(null);
   const [selectedGame, setSelectedGame] = useState<GameDetail | null>(null);
@@ -700,6 +701,9 @@ export default function Home() {
   const fileInput = useRef<HTMLInputElement>(null);
   const analysisSequence = useRef(0);
   const deepLinkPlyRef = useRef<number | null>(null);
+  const gameNameFilterRef = useRef("");
+  const gameListRequestSequenceRef = useRef(0);
+  const gameFilterInitialEffectRef = useRef(true);
 
   const normalizedGameNameFilter = gameNameFilter.trim().toLowerCase();
   const filteredGames = games.filter((game) => {
@@ -730,7 +734,10 @@ export default function Home() {
   );
 
   const refreshGames = useCallback(async () => {
-    const response = await fetch(`${API}/api/games`, {
+    const requestId = ++gameListRequestSequenceRef.current;
+    const player = gameNameFilterRef.current.trim();
+    const query = player ? `?player=${encodeURIComponent(player)}` : "";
+    const response = await fetch(`${API}/api/games${query}`, {
       cache: "no-store",
     });
 
@@ -739,7 +746,9 @@ export default function Home() {
     }
 
     const data: Game[] = await response.json();
-    setGames(data);
+    if (requestId === gameListRequestSequenceRef.current) {
+      setGames(data);
+    }
 
     return data;
   }, []);
@@ -764,6 +773,56 @@ export default function Home() {
     setShowGameOverview(true);
     setSelectedGameId(requestedGameId);
   }, []);
+
+  useEffect(() => {
+    if (gameFilterInitialEffectRef.current) {
+      gameFilterInitialEffectRef.current = false;
+      return;
+    }
+
+    const controller = new AbortController();
+    setGameFilterLoading(true);
+
+    const timer = window.setTimeout(async () => {
+      const requestId = ++gameListRequestSequenceRef.current;
+      const player = gameNameFilter.trim();
+      const query = player ? `?player=${encodeURIComponent(player)}` : "";
+
+      try {
+        const response = await fetch(`${API}/api/games${query}`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+
+        if (!response.ok) {
+          throw new Error("Die gefilterten Partien konnten nicht geladen werden.");
+        }
+
+        const data: Game[] = await response.json();
+        if (requestId === gameListRequestSequenceRef.current) {
+          setGames(data);
+          setVisibleGamesCount(10);
+        }
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Die gefilterten Partien konnten nicht geladen werden."
+          );
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setGameFilterLoading(false);
+        }
+      }
+    }, 350);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [gameNameFilter]);
 
   useEffect(() => {
     let active = true;
@@ -1789,14 +1848,19 @@ export default function Home() {
                   type="search"
                   value={gameNameFilter}
                   onChange={(event) => {
-                    setGameNameFilter(event.target.value);
+                    const value = event.target.value;
+                    gameNameFilterRef.current = value;
+                    setGameNameFilter(value);
+                    setGameFilterLoading(true);
                     setVisibleGamesCount(10);
                   }}
                   placeholder="Name von Weiß oder Schwarz"
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none transition focus:border-emerald-500"
                 />
                 <p className="mt-1 text-[10px] text-slate-500">
-                  {filteredGames.length} von {games.length} geladenen Partien
+                  {gameFilterLoading
+                    ? "Suche in allen gespeicherten Partien ..."
+                    : `${filteredGames.length} passende Partie(n) geladen`}
                 </p>
               </div>
 
@@ -1808,7 +1872,7 @@ export default function Home() {
                   </p>
                 )}
 
-                {!loading && filteredGames.length === 0 && (
+                {!loading && !gameFilterLoading && filteredGames.length === 0 && (
                   <p className="text-sm text-slate-500">
                     {normalizedGameNameFilter
                       ? `Keine Partien für „${gameNameFilter.trim()}“ gefunden.`
