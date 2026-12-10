@@ -191,22 +191,6 @@ function statusColor(status: string) {
 }
 
 
-const CLASSIFICATION_ICONS: Record<string, string> = {
-  book: "▤",
-  brilliant: "✦",
-  great: "★",
-  best: "✓",
-  excellent: "◆",
-  good: "●",
-  inaccuracy: "△",
-  mistake: "!",
-  blunder: "‼",
-  missed_mate: "♔",
-  miss: "↗",
-  forced_loss: "−",
-  unclassified: "○",
-};
-
 function classificationLabel(value: string) {
   const labels: Record<string, string> = {
     book: "Eröffnungszug",
@@ -2192,9 +2176,17 @@ export default function Home() {
                               title={classificationLabel(category)}
                               className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-300"
                             >
-                              <span aria-hidden="true" className="inline-flex w-3.5 justify-center text-xs font-bold text-emerald-300">
-                                {CLASSIFICATION_ICONS[category] ?? "·"}
-                              </span>
+                              {moveIconFile(category) && (
+                                <Image
+                                  src={`/move-icons/${moveIconFile(category)}.png`}
+                                  alt=""
+                                  aria-hidden="true"
+                                  width={20}
+                                  height={20}
+                                  sizes="20px"
+                                  className="h-5 w-5 shrink-0 object-contain"
+                                />
+                              )}
                               {classificationLabel(category)}: {count}
                             </span>
                           ))}
