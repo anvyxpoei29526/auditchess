@@ -261,11 +261,18 @@ def _build_positional_explanation(
                     )
 
         if piece.piece_type in {chess.KNIGHT, chess.BISHOP}:
-            home_squares = (
-                {chess.B1, chess.G1, chess.C1, chess.F1}
-                if color == chess.WHITE
-                else {chess.B8, chess.G8, chess.C8, chess.F8}
-            )
+            if piece.piece_type == chess.KNIGHT:
+                home_squares = (
+                    {chess.B1, chess.G1}
+                    if color == chess.WHITE
+                    else {chess.B8, chess.G8}
+                )
+            else:
+                home_squares = (
+                    {chess.C1, chess.F1}
+                    if color == chess.WHITE
+                    else {chess.C8, chess.F8}
+                )
             if move.from_square in home_squares:
                 piece_name = PIECE_NAMES[piece.piece_type]
                 parts.append(
