@@ -143,6 +143,10 @@ class MoveAnalysis(Base):
         String(20), default="unclassified"
     )
 
+    explanation: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+
     depth: Mapped[int | None] = mapped_column(Integer, nullable=True)
     nodes: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
