@@ -197,18 +197,20 @@ def detect_tactical_motifs(
             "target_squares": chess.square_name(target_square),
             "confidence": "candidate",
             "description": (
-                f"Die Figur "
+                f"Die gegnerische {PIECE_NAMES[attacker_piece.piece_type]} "
+                f"auf {chess.square_name(attacker_square)} greift die "
                 f"{PIECE_NAMES[target_piece.piece_type]} auf "
-                f"{chess.square_name(target_square)} wird von einer "
-                f"{PIECE_NAMES[attacker_piece.piece_type]} auf "
-                f"{chess.square_name(attacker_square)} angegriffen. "
-                "Ein legaler Schlag ist möglich und es besteht "
-                "keine unmittelbare legale Rückschlagmöglichkeit. "
-                "Dies ist ein Kandidat für eine ungedeckte Figur; "
-                "ein tatsächlicher Materialgewinn muss gesondert "
-                "bestätigt werden."
+                f"{chess.square_name(target_square)} an. Ein legaler "
+                "Schlag ist möglich; nach dem unmittelbaren Schlag "
+                "steht kein legaler Rückschlag bereit. Die Figur ist "
+                "damit im Augenblick taktisch gefährdet. Ob der Gegner "
+                "sie tatsächlich gewinnen kann, hängt von den weiteren "
+                "Zügen ab."
             ),
         })
+
+    # Stellung vor der Engine-Antwort für neu geöffnete Linien sichern.
+    board_before_reply = board.copy(stack=False)
 
     # Engine-Antwort ausführen.
     board.push(reply)
@@ -225,11 +227,12 @@ def detect_tactical_motifs(
             "target_squares": chess.square_name(captured_square),
             "confidence": "candidate",
             "description": (
-                f"Die Engine-Antwort {reply_san} schlägt einen "
+                f"Mit {reply_san} nimmt die gegnerische Seite die "
                 f"{PIECE_NAMES[captured_piece.piece_type]} auf "
-                f"{chess.square_name(captured_square)}. "
-                "Ob das Material dauerhaft gewonnen wird, "
-                "muss separat geprüft werden."
+                f"{chess.square_name(captured_square)}. Das ist ein "
+                "konkreter Materialschlag. Entscheidend ist nun, ob "
+                "der schlagende Stein zurückgenommen werden kann oder "
+                "ob der Materialgewinn bestehen bleibt."
             ),
         })
 
@@ -257,14 +260,25 @@ def detect_tactical_motifs(
 
         if reply.to_square in checkers:
             description = (
-                f"Die Engine-Antwort {reply_san} gibt dem "
-                "gegnerischen König Schach."
+                f"{reply_san} setzt den König auf "
+                f"{chess.square_name(king_square)} direkt unter Schach. "
+                "Die angegriffene Seite muss zuerst das Schach abwehren; "
+                "andere Drohungen kann sie in diesem Zuge nicht "
+                "unmittelbar beantworten."
             )
         else:
+            checker_piece = board.piece_at(checker_square)
+            checker_name = (
+                PIECE_NAMES[checker_piece.piece_type]
+                if checker_piece is not None else "Figur"
+            )
             description = (
-                f"Durch {reply_san} wird ein aufgedecktes Schach "
-                f"durch die Figur auf "
-                f"{chess.square_name(checker_square)} freigelegt."
+                f"{reply_san} zieht eine andere Figur weg und öffnet "
+                f"dadurch die Angriffslinie der {checker_name} auf "
+                f"{chess.square_name(checker_square)} zum König auf "
+                f"{chess.square_name(king_square)}. Das ist ein "
+                "aufgedecktes Schach; der König muss zuerst aus dem "
+                "Schach gebracht werden."
             )
 
         findings.append({
@@ -304,42 +318,59 @@ def detect_tactical_motifs(
             for square in attacked_targets
         ]
 
+        moving_piece = board.piece_at(reply.to_square)
+        moving_piece_name = (
+            PIECE_NAMES[moving_piece.piece_type]
+            if moving_piece is not None else "Figur"
+        )
+        named_targets = [
+            f"{PIECE_NAMES[board.piece_at(square).piece_type]} "
+            f"auf {chess.square_name(square)}"
+            for square in attacked_targets
+            if board.piece_at(square) is not None
+        ]
+
         if gives_check and len(attacked_targets) == 1:
-            target_name = target_names[0]
+            target_name = named_targets[0]
 
             if reply.to_square in checkers:
                 description = (
-                    f"Der Zug {reply_san} gibt Schach und greift "
-                    f"zugleich die wertvolle Figur auf {target_name} an. "
-                    "Dies ist ein Schachgabel-Kandidat "
-                    "(Doppelangriff). Die tatsächliche Gewinnbarkeit "
-                    "muss geprüft werden."
+                    f"Der {moving_piece_name} auf "
+                    f"{chess.square_name(reply.to_square)} gibt mit "
+                    f"{reply_san} Schach und greift zugleich {target_name} "
+                    "an. Der Gegner muss zunächst das Schach beantworten; "
+                    "danach kann die angegriffene Figur weiterhin bedroht "
+                    "sein. Das ist eine Schachgabel."
                 )
             else:
                 description = (
-                    f"Der Zug {reply_san} legt ein Schach auf und "
-                    f"greift zugleich die wertvolle Figur auf "
-                    f"{target_name} an. Dies ist ein Kandidat für "
-                    "einen Doppelangriff. Die tatsächliche "
-                    "Gewinnbarkeit muss geprüft werden."
+                    f"{reply_san} räumt die Linie zum König frei: "
+                    f"Zugleich greift der {moving_piece_name} auf "
+                    f"{chess.square_name(reply.to_square)} {target_name} "
+                    "an. Der König muss zuerst dem aufgedeckten Schach "
+                    "begegnen. Das ist ein Doppelangriff mit Schach."
                 )
 
         elif gives_check:
             description = (
-                f"Der Zug {reply_san} gibt Schach und greift "
-                f"zusätzlich mehrere wertvolle Ziele an: "
-                f"{', '.join(target_names)}. "
-                "Dies ist ein Kandidat für einen Doppelangriff. "
-                "Die tatsächliche Gewinnbarkeit muss geprüft werden."
+                f"{reply_san} gibt Schach und der {moving_piece_name} "
+                f"auf {chess.square_name(reply.to_square)} greift "
+                f"zusätzlich {', '.join(named_targets)} an. Weil das "
+                "Schach zuerst beantwortet werden muss, können diese "
+                "weiteren Drohungen besonders schwer abzuwehren sein. "
+                "Ob daraus Material gewonnen wird, entscheidet die "
+                "konkrete Verteidigung."
             )
 
         else:
             description = (
-                f"Die Figur auf {chess.square_name(reply.to_square)} "
-                f"greift gleichzeitig mehrere wertvolle Ziele an: "
-                f"{', '.join(target_names)}. "
-                "Dies ist ein Gabel-Kandidat. Die tatsächliche "
-                "taktische Gewinnbarkeit muss noch geprüft werden."
+                f"Der {moving_piece_name} auf "
+                f"{chess.square_name(reply.to_square)} greift zugleich "
+                f"{', '.join(named_targets)} an. Der Gegner kann nicht "
+                "alle angegriffenen Figuren mit einem einzigen Zug "
+                "retten, sofern keine Gegenmaßnahme die Drohung "
+                "neutralisiert. Das ist eine Gabel; der tatsächliche "
+                "Materialgewinn wird anhand der Hauptvariante geprüft."
             )
 
         findings.append({
@@ -407,6 +438,13 @@ def detect_tactical_motifs(
             if front_square is None or front_piece is None:
                 continue
 
+            # Nur eine durch den letzten Zug neu entstandene Linie melden.
+            if attacker_square in board_before_reply.attackers(
+                attacker_color,
+                front_square,
+            ):
+                continue
+
             # Hinter der ersten gegnerischen Figur weitersuchen.
             file_index = chess.square_file(front_square) + df
             rank_index = chess.square_rank(front_square) + dr
@@ -433,15 +471,19 @@ def detect_tactical_motifs(
                             ),
                             "confidence": "candidate",
                             "description": (
-                                f"Die Figur auf "
-                                f"{chess.square_name(attacker_square)} "
-                                f"greift die wertvollere Figur auf "
-                                f"{chess.square_name(front_square)} an. "
-                                f"Dahinter steht eine weitere Figur auf "
-                                f"{chess.square_name(square)}. "
-                                "Dies ist ein Spieß-Kandidat. Ob die "
-                                "hintere Figur tatsächlich gewonnen "
-                                "wird, muss separat geprüft werden."
+                                f"Der {PIECE_NAMES[attacker_piece.piece_type]} "
+                                f"auf {chess.square_name(attacker_square)} "
+                                f"greift auf einer Linie zuerst die "
+                                f"wertvollere Figur ({PIECE_NAMES[front_piece.piece_type]}) "
+                                f"auf {chess.square_name(front_square)} an. "
+                                f"Dahinter steht die Figur "
+                                f"({PIECE_NAMES[rear_piece.piece_type]}) "
+                                f"auf {chess.square_name(square)}. Weicht "
+                                "die vordere Figur aus der Linie, kann "
+                                "die dahinterstehende Figur zum Ziel "
+                                "werden. Das ist ein Spieß-Kandidat; "
+                                "ob er Material gewinnt, hängt von der "
+                                "besten Verteidigung ab."
                             ),
                         })
 
@@ -486,6 +528,11 @@ def detect_tactical_motifs(
             continue
 
         pinner_square = slider_attackers[0]
+        pinner_piece = board.piece_at(pinner_square)
+        king_square = board.king(defender_color)
+
+        if pinner_piece is None or king_square is None:
+            continue
 
         findings.append({
             "motif": "absolute_pin",
@@ -494,10 +541,13 @@ def detect_tactical_motifs(
             "target_squares": chess.square_name(square),
             "confidence": "confirmed",
             "description": (
-                f"Durch die Engine-Antwort entsteht eine absolute "
-                f"Fesselung der Figur auf {chess.square_name(square)} "
-                f"durch den Angreifer auf "
-                f"{chess.square_name(pinner_square)}."
+                f"Der {PIECE_NAMES[pinner_piece.piece_type]} auf "
+                f"{chess.square_name(pinner_square)} fesselt die "
+                f"{PIECE_NAMES[piece.piece_type]} auf "
+                f"{chess.square_name(square)} an den König auf "
+                f"{chess.square_name(king_square)}. Zöge diese Figur "
+                "von der Angriffslinie weg, stünde der eigene König "
+                "im Schach. Sie kann daher nicht frei wegziehen."
             ),
         })
 
