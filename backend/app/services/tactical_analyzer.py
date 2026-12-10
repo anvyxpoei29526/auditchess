@@ -439,9 +439,27 @@ def detect_tactical_motifs(
                 continue
 
             # Nur eine durch den letzten Zug neu entstandene Linie melden.
-            if attacker_square in board_before_reply.attackers(
-                attacker_color,
-                front_square,
+            # Wurde der angreifende Läufer/Turm selbst gezogen, muss
+            # seine Ausgangsstellung mit der neuen Angriffslinie verglichen werden.
+            previous_attacker_square = (
+                reply.from_square
+                if attacker_square == reply.to_square
+                else attacker_square
+            )
+            previous_attacker_piece = board_before_reply.piece_at(
+                previous_attacker_square
+            )
+
+            if (
+                previous_attacker_piece is not None
+                and previous_attacker_piece.color == attacker_color
+                and previous_attacker_piece.piece_type
+                == attacker_piece.piece_type
+                and previous_attacker_square
+                in board_before_reply.attackers(
+                    attacker_color,
+                    front_square,
+                )
             ):
                 continue
 
