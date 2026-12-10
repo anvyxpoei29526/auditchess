@@ -264,7 +264,7 @@ function buildSandboxMoveExplanation(
   const lossCp = rating.loss_cp;
   if (!isBest && rating.best_move_san && rating.best_move_san !== played.san) {
     if (lossCp !== null && lossCp >= 15) {
-      parts.push(`Die gewählte Fortsetzung kostet nach der Engine-Bewertung etwa ${(lossCp / 100).toFixed(2).replace(".", ",")} Bauern gegenüber der zuvor besten Einschätzung.`);
+      parts.push(`Nach diesem Zug verliert die Stellung aus Sicht von ${moverName} ungefähr ${(lossCp / 100).toFixed(2).replace(".", ",")} Bauern an Bewertung.`);
     } else {
       parts.push("Obwohl Stockfish einen anderen Zug an die erste Stelle setzt, bleibt die Stellungsbewertung nach dem gespielten Zug nahezu gleich. Der abweichende Favorit allein bedeutet hier keinen großen Bewertungsverlust.");
     }
@@ -1075,7 +1075,7 @@ export default function SandboxPage() {
     void rateMoves();
     // Bei aktivierter Stellungsanalyse werden die bisherigen Züge automatisch
     // neu bewertet, sobald sich die Zugfolge oder die Suchbegrenzung ändert.
-  }, [analysisEnabled, editorMode, positionHistory, moveHistory, limitMode, seconds, depth, nodes]);
+  }, [analysisEnabled, editorMode, positionHistory, moveHistory, limitMode, seconds, depth, nodes, multipv]);
 
   const currentTurn = (() => {
     try {
