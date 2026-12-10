@@ -37,6 +37,7 @@ class MoveExplanationTests(unittest.TestCase):
         self.assertIn("h1", explanation)
         self.assertIn("Rxh1", explanation)
         self.assertIn("Bessere Möglichkeit", explanation)
+        self.assertIn("von etwa +0,0 auf -3,0 Bauern", explanation)
 
     def test_ordinary_move_does_not_get_a_blunder_explanation(self):
         explanation = build_move_explanation(
