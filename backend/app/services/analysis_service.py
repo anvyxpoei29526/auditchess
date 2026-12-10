@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import chess
 import chess.engine
 import chess.pgn
+from rq import get_current_job
 
 from app.database import SessionLocal
 from app.models import Game, MoveAnalysis, TacticalFinding
@@ -19,6 +20,15 @@ from app.services.tactical_advanced import (
 )
 
 
+
+
+
+def is_analysis_job_owner(
+    stored_job_id: str | None,
+    current_job_id: str | None,
+) -> bool:
+    """Verhindert, dass ein abgelöster RQ-Auftrag neuere Ergebnisse überschreibt."""
+    return current_job_id is None or stored_job_id in (None, current_job_id)
 
 
 def classify_move(
@@ -146,12 +156,26 @@ def analyze_game(
     """
 
     db = SessionLocal()
+    rq_job = get_current_job()
+    current_job_id = rq_job.id if rq_job is not None else None
 
     try:
-        game = db.get(Game, game_id)
+        game = (
+            db.query(Game)
+            .filter(Game.id == game_id)
+            .with_for_update()
+            .first()
+        )
 
         if game is None:
             return
+
+        if not is_analysis_job_owner(game.analysis_job_id, current_job_id):
+            print(f"Analyseauftrag {current_job_id} für Partie {game_id} wurde abgelöst.")
+            return
+
+        if current_job_id is not None and game.analysis_job_id is None:
+            game.analysis_job_id = current_job_id
 
         game.status = "running"
         game.analysis_error = None
@@ -566,12 +590,59 @@ def analyze_game(
                     current_progress % 5 == 0
                     or current_progress == len(moves)
                 ):
+                    if current_job_id is not None:
+                        current_game = (
+                            db.query(Game)
+                            .filter(Game.id == game_id)
+                            .with_for_update()
+                            .first()
+                        )
+                        if (
+                            current_game is None
+                            or not is_analysis_job_owner(
+                                current_game.analysis_job_id,
+                                current_job_id,
+                            )
+                        ):
+                            db.rollback()
+                            print(
+                                f"Analyseauftrag {current_job_id} für Partie "
+                                f"{game_id} wurde während der Berechnung abgelöst."
+                            )
+                            return
+                        game = current_game
+
                     game.progress_plies = current_progress
                     db.commit()
 
                 # Die bereits analysierte Stellung wird
                 # als Ausgangsbasis für den nächsten Zug verwendet.
                 before_info = after_info
+
+        # Vor dem Ersetzen der gespeicherten Züge wird der Partie-Datensatz
+        # gesperrt. Ein inzwischen abgelöster Auftrag darf keine neueren
+        # Analyseergebnisse überschreiben.
+        if current_job_id is not None:
+            current_game = (
+                db.query(Game)
+                .filter(Game.id == game_id)
+                .with_for_update()
+                .first()
+            )
+            if (
+                current_game is None
+                or not is_analysis_job_owner(
+                    current_game.analysis_job_id,
+                    current_job_id,
+                )
+            ):
+                db.rollback()
+                print(
+                    f"Analyseauftrag {current_job_id} für Partie "
+                    f"{game_id} wurde vor dem Speichern abgelöst."
+                )
+                return
+            game = current_game
 
         # Erst nach erfolgreicher Analyse alte Ergebnisse ersetzen.
         # Taktische Funde ausdrücklich zuerst löschen, damit dies auch
@@ -625,12 +696,25 @@ def analyze_game(
     except Exception as exc:
         db.rollback()
 
-        failed_game = db.get(Game, game_id)
+        failed_game = (
+            db.query(Game)
+            .filter(Game.id == game_id)
+            .with_for_update()
+            .first()
+        )
 
-        if failed_game is not None:
+        if (
+            failed_game is not None
+            and is_analysis_job_owner(
+                failed_game.analysis_job_id,
+                current_job_id,
+            )
+        ):
             failed_game.status = "failed"
             failed_game.analysis_error = str(exc)[:2000]
             db.commit()
+        elif failed_game is not None:
+            db.rollback()
 
         print(
             f"Analyse von Partie {game_id} fehlgeschlagen: {exc}"
