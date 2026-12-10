@@ -1268,6 +1268,94 @@ def analyze_position(request: PositionAnalysisRequest):
 
 
 
+@app.post("/api/games/{game_id}/reanalyze")
+def reanalyze_game(
+    game_id: int,
+    db: Session = Depends(get_db),
+):
+    game = db.get(Game, game_id)
+
+    if game is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Partie nicht gefunden.",
+        )
+
+    if game.status in {"queued", "running"}:
+        raise HTTPException(
+            status_code=409,
+            detail="Diese Partie wird bereits analysiert.",
+        )
+
+    try:
+        queue = get_queue()
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Analysewarteschlange nicht erreichbar: {exc}",
+        ) from exc
+
+    previous_state = {
+        "status": game.status,
+        "progress_plies": game.progress_plies,
+        "analysis_error": game.analysis_error,
+        "analysis_job_id": game.analysis_job_id,
+    }
+
+    # Sichtbarer Wartestatus wird vor dem Einreihen gespeichert, damit
+    # der Worker nicht von einem späteren API-Commit überschrieben wird.
+    game.status = "queued"
+    game.progress_plies = 0
+    game.analysis_error = None
+    game.analysis_job_id = None
+    db.commit()
+
+    try:
+        job = queue.enqueue(
+            "app.services.analysis_service.analyze_game",
+            game_id,
+            job_timeout=3600,
+        )
+    except Exception as exc:
+        db.rollback()
+        failed_to_queue = db.get(Game, game_id)
+
+        if failed_to_queue is not None:
+            failed_to_queue.status = previous_state["status"]
+            failed_to_queue.progress_plies = previous_state["progress_plies"]
+            failed_to_queue.analysis_error = (
+                f"Neu-Analyse konnte nicht gestartet werden: {exc}"
+            )
+            failed_to_queue.analysis_job_id = previous_state["analysis_job_id"]
+            db.commit()
+
+        raise HTTPException(
+            status_code=503,
+            detail=f"Die vollständige Neu-Analyse konnte nicht eingereiht werden: {exc}",
+        ) from exc
+
+    queued_game = db.get(Game, game_id)
+    if queued_game is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Partie wurde während des Einreihens entfernt.",
+        )
+
+    queued_game.analysis_job_id = job.id
+    db.commit()
+    db.refresh(queued_game)
+
+    return {
+        **game_summary(queued_game),
+        "job_id": job.id,
+        "message": (
+            "Die vollständige Partieanalyse wurde neu eingereiht. "
+            "Zugbewertungen und taktische Funde werden nach erfolgreichem "
+            "Abschluss vollständig in der Datenbank ersetzt."
+        ),
+    }
+
+
 @app.get("/api/games/{game_id}")
 def get_game(
     game_id: int,
