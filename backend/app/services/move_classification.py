@@ -273,6 +273,7 @@ def _best_move_gap_cp(
     engine,
     search_limit: chess.engine.Limit | None = None,
     multipv: int = 3,
+    analysis_lines: list[dict] | None = None,
 ) -> int | None:
     """
     Prüft mit einer vertieften MultiPV-Suche, wie deutlich der Zug
@@ -288,13 +289,15 @@ def _best_move_gap_cp(
             search_limit = chess.engine.Limit(time=seconds)
 
         board = chess.Board(before_fen)
-        lines = engine.analyse(
-            board,
-            search_limit,
-            # Die Auszeichnung braucht wenigstens zwei verschiedene
-            # Kandidaten, selbst wenn die Hauptsuche nur einen anfordert.
-            multipv=max(2, min(3, int(multipv))),
-        )
+        lines = analysis_lines
+        if not isinstance(lines, list) or len(lines) < 2:
+            lines = engine.analyse(
+                board,
+                search_limit,
+                # Die Auszeichnung braucht wenigstens zwei verschiedene
+                # Kandidaten, selbst wenn die Hauptsuche nur einen anfordert.
+                multipv=max(2, min(3, int(multipv))),
+            )
 
         if not isinstance(lines, list) or len(lines) < 2:
             return None
@@ -491,6 +494,11 @@ def classify_move(
             engine=engine,
             search_limit=special_search_limit,
             multipv=special_multipv,
+            analysis_lines=(
+                before_info.get("_multipv_lines")
+                if isinstance(before_info, dict)
+                else None
+            ),
         )
         if is_best
         else None
