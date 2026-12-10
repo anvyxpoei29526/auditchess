@@ -1260,11 +1260,23 @@ def game_accuracy_fields(
 
 @app.get("/api/games")
 def get_games(
+    player: str | None = None,
     db: Session = Depends(get_db),
 ):
     from app.services.player_analysis_service import _game_chronology_timestamp
 
-    games = db.query(Game).all()
+    games_query = db.query(Game)
+    if player and player.strip():
+        search_term = player.strip().casefold()
+        games_query = games_query.filter(
+            or_(
+                func.lower(Game.white).contains(search_term, autoescape=True),
+                func.lower(Game.black).contains(search_term, autoescape=True),
+                func.lower(Game.source_username).contains(search_term, autoescape=True),
+            )
+        )
+
+    games = games_query.all()
     games.sort(key=_game_chronology_timestamp, reverse=True)
     games = games[:100]
 
