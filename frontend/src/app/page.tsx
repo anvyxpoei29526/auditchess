@@ -357,10 +357,6 @@ function classifyLocalAnalysisMove(
   const afterCp = after.evaluation_cp_white * sign;
   const lossCp = Math.max(0, beforeCp - afterCp);
 
-  if (beforeCp >= 200 && afterCp <= 100 && lossCp >= 100) {
-    return "miss";
-  }
-
   const toWinPercent = (cp: number) => {
     const bounded = Math.max(-3000, Math.min(3000, cp));
     return 100 / (1 + Math.exp(-0.00368208 * bounded));
