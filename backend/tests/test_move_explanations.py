@@ -75,7 +75,7 @@ class MoveExplanationTests(unittest.TestCase):
         )
 
         self.assertIsNotNone(explanation)
-        self.assertIn("Bauer auf d5", explanation)
+        self.assertIn("den Bauern auf d5", explanation)
         self.assertIn("unmittelbare Gewinn", explanation)
         self.assertIn("größere", explanation)
         self.assertIn("Rxa8+", explanation)
