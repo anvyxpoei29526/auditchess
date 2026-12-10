@@ -1039,6 +1039,13 @@ export default function SandboxPage() {
     engineRetry,
   ]);
 
+  useEffect(() => {
+    if (!analysisEnabled || editorMode || moveHistory.length === 0) return;
+    void rateMoves();
+    // Bei aktivierter Stellungsanalyse werden die bisherigen Züge automatisch
+    // neu bewertet, sobald sich die Zugfolge oder die Suchbegrenzung ändert.
+  }, [analysisEnabled, editorMode, positionHistory, moveHistory, limitMode, seconds, depth, nodes]);
+
   const currentTurn = (() => {
     try {
       return new Chess(boardFen).turn() === "w" ? "Weiß" : "Schwarz";
