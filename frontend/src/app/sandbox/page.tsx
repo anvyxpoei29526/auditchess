@@ -328,6 +328,7 @@ export default function SandboxPage() {
   const [explanationError, setExplanationError] = useState("");
   const explanationRequestRef = useRef(0);
   const ratingRequestRef = useRef(0);
+  const ratingSettingsKeyRef = useRef<string | null>(null);
   const ratingAbortRef = useRef<AbortController | null>(null);
   const [whiteName, setWhiteName] = useState("Weiß");
   const [blackName, setBlackName] = useState("Schwarz");
@@ -473,7 +474,6 @@ export default function SandboxPage() {
     setFenDraft(nextFen);
     setPositionHistory((current) => [...current, nextFen]);
     setMoveHistory((current) => [...current, san]);
-    setMoveRatings([]);
     setRatingError("");
     clearMoveExplanations();
     setSavedGameId(null);
@@ -703,7 +703,7 @@ export default function SandboxPage() {
     setGameFen(previousFen);
     setFenDraft(previousFen);
     setMoveHistory((current) => current.slice(0, -pliesToUndo));
-    setMoveRatings([]);
+    setMoveRatings((current) => current.slice(0, nextHistory.length - 1));
     setRatingError("");
     clearMoveExplanations();
     setSavedGameId(null);
@@ -724,12 +724,20 @@ export default function SandboxPage() {
     const requestedPositions = [...positionHistory];
     const requestedMoves = [...moveHistory];
     const requestedSettings = { ...settings };
+    const settingsKey = JSON.stringify(requestedSettings);
+    const settingsChanged = ratingSettingsKeyRef.current !== settingsKey;
+    const startIndex = settingsChanged
+      ? 0
+      : Math.min(moveRatings.length, requestedMoves.length - 1);
+    ratingSettingsKeyRef.current = settingsKey;
+    const positionsToRate = requestedPositions.slice(startIndex);
+    const movesToRate = requestedMoves.slice(startIndex);
     setRatingLoading(true);
     setRatingError("");
     setStatusMessage("");
     try {
-      const movesUci = requestedMoves.map((san, index) =>
-        uciForMove(requestedPositions[index], san)
+      const movesUci = movesToRate.map((san, index) =>
+        uciForMove(positionsToRate[index], san)
       );
       const response = await fetch(API + "/api/analyze/sequence", {
         method: "POST",
@@ -737,7 +745,7 @@ export default function SandboxPage() {
         cache: "no-store",
         signal: controller.signal,
         body: JSON.stringify({
-          fens: requestedPositions,
+          fens: positionsToRate,
           moves_uci: movesUci,
           ...requestedSettings,
         }),
@@ -757,9 +765,9 @@ export default function SandboxPage() {
       };
       if (
         !Array.isArray(result.positions) ||
-        result.positions.length !== positionHistory.length ||
+        result.positions.length !== positionsToRate.length ||
         !Array.isArray(result.move_ratings) ||
-        result.move_ratings.length !== moveHistory.length
+        result.move_ratings.length !== movesToRate.length
       ) {
         throw new Error("Stockfish lieferte keine vollständige Zugbewertung.");
       }
@@ -769,7 +777,7 @@ export default function SandboxPage() {
         label: classificationLabel(rating.classification),
       }));
       if (requestId !== ratingRequestRef.current) return;
-      setMoveRatings(ratings);
+      setMoveRatings([...moveRatings.slice(0, startIndex), ...ratings]);
       setStatusMessage("Die Züge wurden mit derselben Klassifikation wie in der Partieanalyse bewertet.");
     } catch (error) {
       if (requestId === ratingRequestRef.current && !(error instanceof DOMException && error.name === "AbortError")) {
