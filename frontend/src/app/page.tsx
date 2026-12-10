@@ -691,6 +691,7 @@ export default function Home() {
 
   const fileInput = useRef<HTMLInputElement>(null);
   const analysisSequence = useRef(0);
+  const deepLinkPlyRef = useRef<number | null>(null);
 
   const resetBoardAnalysis = useCallback(() => {
     setAnalysisFen(null);
@@ -724,6 +725,23 @@ export default function Home() {
     setGames(data);
 
     return data;
+  }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const requestedGameId = Number(params.get("game_id"));
+    if (!Number.isSafeInteger(requestedGameId) || requestedGameId <= 0) {
+      return;
+    }
+
+    const requestedPly = Number(params.get("ply"));
+    deepLinkPlyRef.current =
+      Number.isSafeInteger(requestedPly) && requestedPly > 0
+        ? requestedPly - 1
+        : 0;
+    setSelectedGame(null);
+    setShowGameOverview(true);
+    setSelectedGameId(requestedGameId);
   }, []);
 
   useEffect(() => {
@@ -777,6 +795,13 @@ export default function Home() {
         if (!active) return;
 
         setSelectedGame(data);
+
+        if (deepLinkPlyRef.current !== null) {
+          setSelectedPly(
+            Math.min(deepLinkPlyRef.current, data.moves.length)
+          );
+          deepLinkPlyRef.current = null;
+        }
 
         await refreshGames();
 
