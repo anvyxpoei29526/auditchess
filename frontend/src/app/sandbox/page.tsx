@@ -327,6 +327,8 @@ export default function SandboxPage() {
   const [explainingMoveIndex, setExplainingMoveIndex] = useState<number | null>(null);
   const [explanationError, setExplanationError] = useState("");
   const explanationRequestRef = useRef(0);
+  const ratingRequestRef = useRef(0);
+  const ratingAbortRef = useRef<AbortController | null>(null);
   const [whiteName, setWhiteName] = useState("Weiß");
   const [blackName, setBlackName] = useState("Schwarz");
   const [savingGame, setSavingGame] = useState(false);
@@ -482,7 +484,7 @@ export default function SandboxPage() {
   }
 
   function executeMove(from: Square, to: Square, promotion?: "q" | "r" | "b" | "n"): boolean {
-    if (editorMode || engineThinking || ratingLoading || savingGame) return false;
+    if (editorMode || engineThinking || savingGame) return false;
     try {
       const chess = new Chess(gameFen);
       const movingPiece = chess.get(from);
@@ -510,7 +512,7 @@ export default function SandboxPage() {
   }
 
   function handlePieceDrop({ sourceSquare, targetSquare }: PieceDropHandlerArgs): boolean {
-    if (!targetSquare || engineThinking || ratingLoading || savingGame || pendingPromotion) return false;
+    if (!targetSquare || engineThinking || savingGame || pendingPromotion) return false;
     if (editorMode) {
       const piece = editorSquares[sourceSquare];
       if (!piece) return false;
@@ -526,7 +528,7 @@ export default function SandboxPage() {
   }
 
   function handleSquareClick({ square }: SquareHandlerArgs) {
-    if (engineThinking || ratingLoading || savingGame || pendingPromotion) return;
+    if (engineThinking || savingGame || pendingPromotion) return;
     const clickedSquare = square as Square;
 
     if (editorMode) {
@@ -675,7 +677,7 @@ export default function SandboxPage() {
   }
 
   function undoMove() {
-    if (editorMode || positionHistory.length <= 1 || engineThinking || ratingLoading || savingGame || pendingPromotion) return;
+    if (editorMode || positionHistory.length <= 1 || engineThinking || savingGame || pendingPromotion) return;
 
     let pliesToUndo = 1;
     const onePlyBackFen = positionHistory[positionHistory.length - 2];
@@ -710,22 +712,30 @@ export default function SandboxPage() {
   }
 
   async function rateMoves() {
-    if (editorMode || ratingLoading || engineThinking || savingGame || pendingPromotion || moveHistory.length === 0) return;
+    if (editorMode || engineThinking || savingGame || pendingPromotion || moveHistory.length === 0) return;
+    const requestId = ++ratingRequestRef.current;
+    ratingAbortRef.current?.abort();
+    const controller = new AbortController();
+    ratingAbortRef.current = controller;
+    const requestedPositions = [...positionHistory];
+    const requestedMoves = [...moveHistory];
+    const requestedSettings = { ...settings };
     setRatingLoading(true);
     setRatingError("");
     setStatusMessage("");
     try {
-      const movesUci = moveHistory.map((san, index) =>
-        uciForMove(positionHistory[index], san)
+      const movesUci = requestedMoves.map((san, index) =>
+        uciForMove(requestedPositions[index], san)
       );
       const response = await fetch(API + "/api/analyze/sequence", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         cache: "no-store",
+        signal: controller.signal,
         body: JSON.stringify({
-          fens: positionHistory,
+          fens: requestedPositions,
           moves_uci: movesUci,
-          ...settings,
+          ...requestedSettings,
         }),
       });
       const payload = await response.json().catch(() => null);
@@ -754,12 +764,18 @@ export default function SandboxPage() {
         ...rating,
         label: classificationLabel(rating.classification),
       }));
+      if (requestId !== ratingRequestRef.current) return;
       setMoveRatings(ratings);
       setStatusMessage("Die Züge wurden mit derselben Klassifikation wie in der Partieanalyse bewertet.");
     } catch (error) {
-      setRatingError(error instanceof Error ? error.message : "Die Zugbewertung ist fehlgeschlagen.");
+      if (requestId === ratingRequestRef.current && !(error instanceof DOMException && error.name === "AbortError")) {
+        setRatingError(error instanceof Error ? error.message : "Die Zugbewertung ist fehlgeschlagen.");
+      }
     } finally {
-      setRatingLoading(false);
+      if (requestId === ratingRequestRef.current) {
+        setRatingLoading(false);
+        ratingAbortRef.current = null;
+      }
     }
   }
 
@@ -1203,7 +1219,7 @@ export default function SandboxPage() {
                 options={{
                   position: boardFen,
                   boardOrientation,
-                  allowDragging: editorMode || (!engineThinking && !ratingLoading && !savingGame && !pendingPromotion && !new Chess(gameFen).isGameOver()),
+                  allowDragging: editorMode || (!engineThinking && !savingGame && !pendingPromotion && !new Chess(gameFen).isGameOver()),
                   showNotation: true,
                   onPieceDrop: handlePieceDrop,
                   onSquareClick: handleSquareClick,
