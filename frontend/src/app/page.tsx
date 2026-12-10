@@ -379,8 +379,8 @@ function evaluationWhitePercent(
   mateWhite: number | null
 ) {
   if (mateWhite !== null) {
-    if (mateWhite > 0) return 94;
-    if (mateWhite < 0) return 6;
+    if (mateWhite > 0) return 100;
+    if (mateWhite < 0) return 0;
     return 50;
   }
 
@@ -2192,10 +2192,12 @@ export default function Home() {
                               className="absolute inset-x-0 bottom-0 bg-slate-100 transition-all duration-300"
                               style={{ height: `${whitePercent}%` }}
                             />
-                            <div
-                              className="absolute inset-x-0 border-t-2 border-emerald-400"
-                              style={{ top: `${100 - whitePercent}%` }}
-                            />
+                            {displayMateWhite === null && (
+                              <div
+                                className="absolute inset-x-0 border-t-2 border-emerald-400"
+                                style={{ top: `${100 - whitePercent}%` }}
+                              />
+                            )}
                           </div>
 
                           <span className="text-[8px] text-slate-400">W</span>
