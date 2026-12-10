@@ -193,9 +193,9 @@ class TacticalAnalyzerTests(unittest.TestCase):
 
 
     def test_skewer_candidate_with_queen_in_front_of_rook(self):
-        fen = "k7/1b6/8/8/r4Q1R/8/8/1K6 b - - 0 1"
+        fen = "k7/1b6/8/8/r1n2Q1R/8/8/1K6 b - - 0 1"
 
-        findings = self.detect_legal_move(fen, "a4e4")
+        findings = self.detect_legal_move(fen, "c4b6")
 
         skewers = [
             finding for finding in findings
@@ -210,6 +210,16 @@ class TacticalAnalyzerTests(unittest.TestCase):
         self.assertEqual(skewers[0]["confidence"], "candidate")
         self.assertIn("Dame", skewers[0]["description"])
         self.assertIn("Turm", skewers[0]["description"])
+
+    def test_moving_slider_does_not_relabel_existing_skewer_as_new(self):
+        fen = "k7/1b6/8/8/r4Q1R/8/8/1K6 b - - 0 1"
+
+        findings = self.detect_legal_move(fen, "a4e4")
+
+        self.assertNotIn(
+            "skewer_candidate",
+            self.motifs(findings),
+        )
 
     def test_existing_slider_line_is_not_reported_as_new_skewer(self):
         fen = "k7/1b6/8/8/r4Q1R/8/8/1K6 b - - 0 1"
