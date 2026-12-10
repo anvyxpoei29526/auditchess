@@ -994,7 +994,7 @@ export default function SandboxPage() {
                     </p>
                   </>
                 ) : !analysisLoading && !analysisError ? (
-                  <p className="mt-2 text-xs text-slate-500">Die Analyse erscheint nach dem ersten Zug.</p>
+                  <p className="mt-2 text-xs text-slate-500">Noch keine Auswertung für diese Stellung vorhanden.</p>
                 ) : null}
               </section>
             )}
@@ -1010,7 +1010,7 @@ export default function SandboxPage() {
             <button
               type="button"
               onClick={() => {
-                void navigator.clipboard.writeText(gameFen).then(
+                void navigator.clipboard.writeText(boardFen).then(
                   () => setStatusMessage("FEN in die Zwischenablage kopiert."),
                   () => setStatusMessage("Die FEN konnte nicht kopiert werden.")
                 );
@@ -1022,9 +1022,10 @@ export default function SandboxPage() {
           </div>
           <div className="mt-3 flex flex-col gap-2 sm:flex-row">
             <input
-              value={fenDraft}
+              value={editorMode ? editorFen : fenDraft}
               onChange={(event) => setFenDraft(event.target.value)}
-              className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-200"
+              readOnly={editorMode}
+              className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-200 read-only:text-slate-500"
               aria-label="FEN-Stellung"
             />
             <button
