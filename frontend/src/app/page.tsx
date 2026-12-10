@@ -108,6 +108,7 @@ type Move = {
   mate_before_white: number | null;
   mate_after_white: number | null;
   classification: string;
+  explanation: string | null;
   depth: number | null;
   nodes: number | null;
   pv_san: string | null;
@@ -2108,6 +2109,42 @@ export default function Home() {
 
 
 
+
+                    {tacticalMove?.explanation && (
+                      <div className={`rounded-xl border p-3 ${
+                        tacticalMove.classification === "blunder"
+                          ? "border-red-900/70 bg-red-950/20"
+                          : "border-orange-900/70 bg-orange-950/20"
+                      }`}>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h3 className="text-sm font-semibold text-slate-100">
+                            {tacticalMove.classification === "blunder"
+                              ? "Warum war das ein Patzer?"
+                              : "Warum war das ein Fehler?"}
+                          </h3>
+                          <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                            tacticalMove.classification === "blunder"
+                              ? "border-red-800 text-red-300"
+                              : "border-orange-800 text-orange-300"
+                          }`}>
+                            {classificationLabel(tacticalMove.classification)}
+                          </span>
+                        </div>
+                        <p className="mt-2 whitespace-pre-line text-sm leading-6 text-slate-200">
+                          {tacticalMove.explanation}
+                        </p>
+                        {tacticalMove.best_move_san && (
+                          <p className="mt-2 text-xs text-slate-400">
+                            Bessere Möglichkeit: {tacticalMove.best_move_san}
+                          </p>
+                        )}
+                        {tacticalMove.opponent_pv_san && (
+                          <p className="mt-1 text-xs leading-5 text-slate-400">
+                            Engine-Hauptvariante nach dem gespielten Zug: {tacticalMove.opponent_pv_san}
+                          </p>
+                        )}
+                      </div>
+                    )}
 
                     <div className="rounded-xl border border-slate-800 bg-[#111b2b] p-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
