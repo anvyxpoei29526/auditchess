@@ -7,6 +7,8 @@ import chess
 from app.services.player_analysis_service import (
     _game_chronology_timestamp,
     classify_game_phase,
+    build_training_plan,
+    build_weakness_report,
 )
 
 
@@ -72,6 +74,89 @@ class GameChronologyTests(unittest.TestCase):
         )
         expected = created_at.replace(tzinfo=timezone.utc).timestamp()
         self.assertEqual(_game_chronology_timestamp(game), expected)
+
+
+class PlayerWeaknessReportTests(unittest.TestCase):
+    def test_report_ranks_evidence_and_explains_small_sample(self):
+        report = build_weakness_report(
+            classification_counts={
+                "miss": 4,
+                "missed_mate": 1,
+                "blunder": 3,
+                "mistake": 5,
+                "inaccuracy": 8,
+            },
+            phase_breakdown=[
+                {
+                    "phase": "opening",
+                    "label": "Eröffnung",
+                    "quality_moves": 30,
+                    "error_moves": 2,
+                    "error_rate_percent": 6.7,
+                },
+                {
+                    "phase": "middlegame",
+                    "label": "Mittelspiel",
+                    "quality_moves": 40,
+                    "error_moves": 10,
+                    "error_rate_percent": 25.0,
+                },
+            ],
+            quality_moves=100,
+            completed_games=5,
+        )
+
+        self.assertEqual(report["data_quality"], "vorläufig")
+        self.assertEqual(report["data_quality_label"], "Vorläufige Datenbasis")
+        self.assertEqual(report["weaknesses"][0]["key"], "phase_middlegame")
+        self.assertEqual(report["weaknesses"][0]["level"], "hoch")
+        self.assertTrue(any(
+            item["key"] == "tactical_opportunities"
+            for item in report["weaknesses"]
+        ))
+        self.assertLessEqual(len(report["weaknesses"]), 3)
+
+    def test_phase_with_too_few_moves_is_not_called_a_weakness(self):
+        report = build_weakness_report(
+            classification_counts={},
+            phase_breakdown=[
+                {
+                    "phase": "endgame",
+                    "label": "Endspiel",
+                    "quality_moves": 7,
+                    "error_moves": 6,
+                    "error_rate_percent": 85.7,
+                },
+            ],
+            quality_moves=7,
+            completed_games=1,
+        )
+
+        self.assertEqual(report["weaknesses"], [])
+        self.assertEqual(report["data_quality"], "gering")
+
+    def test_training_plan_uses_primary_weakness_and_sets_weekly_targets(self):
+        report = {
+            "weaknesses": [{
+                "title": "Endspiel: Fehlerquote",
+                "recommendation": "Endspiele gezielt nachspielen.",
+            }],
+        }
+
+        plan = build_training_plan(report)
+
+        self.assertEqual(plan["period_days"], 7)
+        self.assertEqual(plan["weekly_puzzle_target"], 15)
+        self.assertEqual(plan["focus"], "Endspiel: Fehlerquote")
+        self.assertEqual(plan["tasks"][1]["description"], "Endspiele gezielt nachspielen.")
+        self.assertEqual(len(plan["tasks"]), 4)
+
+    def test_training_plan_has_general_focus_without_detected_weakness(self):
+        plan = build_training_plan({"weaknesses": []})
+
+        self.assertEqual(plan["focus"], "Rechendisziplin und Zugkontrolle")
+        self.assertEqual(plan["weekly_puzzle_target"], 15)
+
 
 
 if __name__ == "__main__":
