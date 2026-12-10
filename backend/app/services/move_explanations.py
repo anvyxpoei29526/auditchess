@@ -39,6 +39,132 @@ def _capture_square(board: chess.Board, move: chess.Move) -> chess.Square:
     return move.to_square
 
 
+def _material_delta_for_pv(
+    before_fen: str,
+    pv: list[chess.Move] | None,
+    *,
+    min_plies: int = 4,
+    max_plies: int = 12,
+) -> int | None:
+    """Materialsaldo einer legal nachgespielten Variante aus Sicht des Zugspielers."""
+    if not pv:
+        return None
+
+    try:
+        board = chess.Board(before_fen)
+        if not board.is_valid():
+            return None
+        mover = board.turn
+        starting_balance = _material_balance(board, mover)
+        applied_plies = 0
+
+        for move in pv[:max_plies]:
+            if move not in board.legal_moves:
+                break
+            board.push(move)
+            applied_plies += 1
+
+        if applied_plies < min_plies:
+            return None
+
+        return _material_balance(board, mover) - starting_balance
+    except (ValueError, TypeError, IndexError):
+        return None
+
+
+def _played_capture_detail(
+    before_fen: str,
+    played_move_uci: str,
+) -> dict | None:
+    """Erkennt den durch den tatsächlich gespielten Zug geschlagenen Stein."""
+    try:
+        board = chess.Board(before_fen)
+        move = chess.Move.from_uci(played_move_uci)
+        if move not in board.legal_moves or not board.is_capture(move):
+            return None
+
+        captured_square = _capture_square(board, move)
+        captured_piece = board.piece_at(captured_square)
+        if captured_piece is None:
+            return None
+
+        return {
+            "piece_name": PIECE_NAMES[captured_piece.piece_type],
+            "square": chess.square_name(captured_square),
+        }
+    except (ValueError, TypeError, IndexError):
+        return None
+
+
+def _build_miss_explanation(
+    *,
+    before_fen: str,
+    move_number: int,
+    mover_is_white: bool,
+    played_move_uci: str,
+    played_move_san: str,
+    best_move_san: str | None,
+    best_pv: list[chess.Move] | None,
+    best_pv_san: str | None,
+    opponent_pv: list[chess.Move] | None,
+) -> str:
+    """Erklärt eine verpasste größere Materialchance auch bei eigenem Bauerngewinn."""
+    side_prefix = f"{move_number}." if mover_is_white else f"{move_number}..."
+    played_capture = _played_capture_detail(before_fen, played_move_uci)
+    parts = []
+
+    if played_capture:
+        parts.append(
+            f"Du hast mit {side_prefix} {played_move_san} zwar einen "
+            f"{played_capture['piece_name']} auf {played_capture['square']} "
+            "geschlagen und damit Material gewonnen."
+        )
+    else:
+        parts.append(
+            f"Mit {side_prefix} {played_move_san} hast du die beste "
+            "taktische Gewinnmöglichkeit ausgelassen."
+        )
+
+    if best_move_san and best_move_san != played_move_san:
+        parts.append(
+            f"Die stärkere Fortsetzung war {side_prefix} {best_move_san}. "
+            "Sie hätte einen größeren Materialgewinn ermöglicht."
+        )
+
+    if best_pv_san:
+        parts.append(
+            f"Die verpasste Engine-Hauptvariante lautet: {best_pv_san}."
+        )
+
+    best_gain = _material_delta_for_pv(before_fen, best_pv)
+    actual_line = [chess.Move.from_uci(played_move_uci)]
+    actual_line.extend(list(opponent_pv or []))
+    played_gain = _material_delta_for_pv(before_fen, actual_line)
+
+    if best_gain is not None and played_gain is not None:
+        missed_gain = best_gain - played_gain
+        if missed_gain >= 100:
+            parts.append(
+                f"In der geprüften Hauptvariante wäre dein Materialgewinn "
+                f"um etwa {_format_pawns(missed_gain)} Bauern höher gewesen "
+                "als nach dem gespielten Zug. Der gewonnene Bauer macht den "
+                "Zug daher nicht zu einem guten Zug: Er war nur ein kleinerer "
+                "Gewinn als die ausgelassene taktische Möglichkeit."
+            )
+        elif best_gain > played_gain:
+            parts.append(
+                "Die beste Variante bringt in der geprüften Folge mehr "
+                "Material als der gespielte Zug; die genaue Differenz lässt "
+                "sich aus den vorliegenden Varianten nicht zuverlässig beziffern."
+            )
+
+    parts.append(
+        "„Miss“ bezeichnet hier keine unmittelbare Materialniederlage, "
+        "sondern eine verpasste, konkrete Gewinnchance."
+    )
+    return " ".join(parts)
+
+
 def _material_loss_from_line(
     before_fen: str,
     played_move_uci: str,
@@ -176,8 +302,23 @@ def build_move_explanation(
     after_cp_for_mover: int | None,
     before_mate_for_mover: int | None,
     after_mate_for_mover: int | None,
+    best_pv: list[chess.Move] | None = None,
+    best_pv_san: str | None = None,
 ) -> str | None:
-    """Erstellt eine belegbare Erklärung für Fehler und Patzer."""
+    """Erstellt eine belegbare Erklärung für Fehler, Patzer und verpasste Chancen."""
+    if classification == "miss":
+        return _build_miss_explanation(
+            before_fen=before_fen,
+            move_number=move_number,
+            mover_is_white=mover_is_white,
+            played_move_uci=played_move_uci,
+            played_move_san=played_move_san,
+            best_move_san=best_move_san,
+            best_pv=best_pv,
+            best_pv_san=best_pv_san,
+            opponent_pv=opponent_pv,
+        )
+
     if classification not in {"mistake", "blunder"}:
         return None
 
