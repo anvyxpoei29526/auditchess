@@ -186,7 +186,7 @@ function buildSandboxMoveExplanation(
   const board = new Chess(before.fen);
   const mover = board.turn();
   const moverName = mover === "w" ? "Weiß" : "Schwarz";
-  const moveNumber = Math.floor(moveIndex / 2) + 1;
+  const moveNumber = board.moveNumber();
   const movePrefix = `${moveNumber}${mover === "w" ? "." : "..."}`;
   const played = board.move(san);
   if (!played) throw new Error("Der Zug konnte für die Erklärung nicht nachgespielt werden.");
@@ -308,6 +308,7 @@ export default function SandboxPage() {
   const [expandedExplanationIndex, setExpandedExplanationIndex] = useState<number | null>(null);
   const [explainingMoveIndex, setExplainingMoveIndex] = useState<number | null>(null);
   const [explanationError, setExplanationError] = useState("");
+  const explanationRequestRef = useRef(0);
   const [whiteName, setWhiteName] = useState("Weiß");
   const [blackName, setBlackName] = useState("Schwarz");
   const [savingGame, setSavingGame] = useState(false);
@@ -426,6 +427,7 @@ export default function SandboxPage() {
   }
 
   function clearMoveExplanations() {
+    explanationRequestRef.current += 1;
     setMoveExplanations({});
     setExpandedExplanationIndex(null);
     setExplainingMoveIndex(null);
@@ -766,6 +768,7 @@ export default function SandboxPage() {
       return;
     }
 
+    const requestId = ++explanationRequestRef.current;
     setExplainingMoveIndex(index);
     try {
       const response = await fetch(API + "/api/analyze/sequence", {
@@ -799,6 +802,7 @@ export default function SandboxPage() {
         throw new Error("Stockfish lieferte keine vollständige Analyse für diesen Zug.");
       }
 
+      if (requestId !== explanationRequestRef.current) return;
       const explanation = buildSandboxMoveExplanation(
         san,
         index,
@@ -807,13 +811,17 @@ export default function SandboxPage() {
       );
       setMoveExplanations((current) => ({ ...current, [index]: explanation }));
     } catch (error) {
-      setExplanationError(
-        error instanceof Error
-          ? error.message
-          : "Die Zugerklärung ist fehlgeschlagen."
-      );
+      if (requestId === explanationRequestRef.current) {
+        setExplanationError(
+          error instanceof Error
+            ? error.message
+            : "Die Zugerklärung ist fehlgeschlagen."
+        );
+      }
     } finally {
-      setExplainingMoveIndex(null);
+      if (requestId === explanationRequestRef.current) {
+        setExplainingMoveIndex(null);
+      }
     }
   }
 
