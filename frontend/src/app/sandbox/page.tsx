@@ -290,6 +290,8 @@ export default function SandboxPage() {
     setEditorMode(true);
     setHint(null);
     setAnalysis(null);
+    setAnalysisLoading(false);
+    setEngineThinking(false);
     clearBoardSelection();
   }
 
@@ -365,12 +367,27 @@ export default function SandboxPage() {
 
   function undoMove() {
     if (editorMode || positionHistory.length <= 1 || engineThinking) return;
-    const nextHistory = positionHistory.slice(0, -1);
+
+    let pliesToUndo = 1;
+    const onePlyBackFen = positionHistory[positionHistory.length - 2];
+    if (engineSide !== "off" && positionHistory.length >= 3) {
+      try {
+        const onePlyBack = new Chess(onePlyBackFen);
+        const engineWouldBeNext =
+          (engineSide === "white" && onePlyBack.turn() === "w") ||
+          (engineSide === "black" && onePlyBack.turn() === "b");
+        if (engineWouldBeNext) pliesToUndo = 2;
+      } catch {
+        pliesToUndo = 1;
+      }
+    }
+
+    const nextHistory = positionHistory.slice(0, -pliesToUndo);
     const previousFen = nextHistory[nextHistory.length - 1];
     setPositionHistory(nextHistory);
     setGameFen(previousFen);
     setFenDraft(previousFen);
-    setMoveHistory((current) => current.slice(0, -1));
+    setMoveHistory((current) => current.slice(0, -pliesToUndo));
     setAnalysis(null);
     setHint(null);
     setStatusMessage("");
@@ -902,6 +919,19 @@ export default function SandboxPage() {
                     className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white" />
                 </label>
               )}
+              <label className="mt-3 block text-xs text-slate-400">
+                Umwandlung
+                <select
+                  value={promotionChoice}
+                  onChange={(event) => setPromotionChoice(event.target.value as "q" | "r" | "b" | "n")}
+                  className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                >
+                  <option value="q">Dame</option>
+                  <option value="r">Turm</option>
+                  <option value="b">Läufer</option>
+                  <option value="n">Springer</option>
+                </select>
+              </label>
               <label className="mt-3 block text-xs text-slate-400">
                 Varianten anzeigen
                 <select value={multipv} onChange={(event) => setMultipv(Number(event.target.value))}
