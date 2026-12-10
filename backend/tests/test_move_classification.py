@@ -255,14 +255,14 @@ class MoveClassificationTests(unittest.TestCase):
         self.assertEqual(result, "blunder")
 
     def test_brilliant_sacrifice_requires_delayed_material_gain(self):
-        fen = "3r3k/q7/8/8/n7/2N5/8/R6K w - - 0 1"
+        fen = "3r3k/q7/8/8/8/p1N5/1P6/R6K w - - 0 1"
         best_line = [
             "c3d5",
             "d8d5",
             "h1g2",
             "h8h7",
             "g2f3",
-            "a4c5",
+            "a3b2",
             "f3f4",
             "h7g6",
             "f4g4",
