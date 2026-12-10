@@ -91,6 +91,8 @@ class TacticalAdvancedTests(unittest.TestCase):
         self.assertEqual(finding["reply_move_san"], "Kf8")
         self.assertEqual(finding["target_squares"], "d5")
         self.assertEqual(finding["confidence"], "candidate")
+        self.assertIn("Schach dazwischen", finding["description"])
+        self.assertIn("Tempo", finding["description"])
 
     def test_intermezzo_requires_previous_capture(self):
         fen, _, pv = self.build_intermezzo_position()
@@ -129,7 +131,8 @@ class TacticalAdvancedTests(unittest.TestCase):
         self.assertIsNotNone(finding)
         self.assertEqual(finding["motif"], "forced_mate")
         self.assertEqual(finding["confidence"], "confirmed")
-        self.assertIn("Matt für Weiß", finding["description"])
+        self.assertIn("Mattfolge für Weiß", finding["description"])
+        self.assertIn("Hauptvariante:", finding["description"])
 
     def test_forced_mate_against_player_reaches_checkmate(self):
         finding = detect_forced_mate_finding(
