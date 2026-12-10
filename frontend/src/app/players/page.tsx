@@ -49,6 +49,33 @@ type PlayerIntelligence = {
       description: string;
     }[];
   };
+  phase_breakdown: {
+    phase: "opening" | "middlegame" | "endgame";
+    label: string;
+    player_moves: number;
+    games_count: number;
+    classified_moves: number;
+    quality_moves: number;
+    error_moves: number;
+    error_rate_percent: number | null;
+    best_or_good_rate_percent: number | null;
+    average_centipawn_loss_pawns: number | null;
+  }[];
+  learning_examples: {
+    game_id: number;
+    date: string | null;
+    opponent: string | null;
+    move_number: number;
+    color: string;
+    classification: string;
+    played_move_san: string;
+    best_move_san: string | null;
+    explanation: string | null;
+    best_line_san: string | null;
+    opponent_line_san: string | null;
+    phase: "opening" | "middlegame" | "endgame";
+    evaluation_loss_cp: number;
+  }[];
   game_trend: {
     game_id: number;
     date: string | null;
@@ -58,8 +85,10 @@ type PlayerIntelligence = {
     result: string;
     analyzed_moves: number;
     classified_moves: number;
+    quality_moves: number;
     error_moves: number;
     error_rate_percent: number | null;
+    rolling_error_rate_percent: number | null;
     best_moves: number;
     good_moves: number;
     inaccuracies: number;
@@ -157,6 +186,37 @@ function colorLabel(color: string | null) {
   if (color === "white") return "Weiß";
   if (color === "black") return "Schwarz";
   return "–";
+}
+
+function phaseLabel(phase: string) {
+  const labels: Record<string, string> = {
+    opening: "Eröffnung",
+    middlegame: "Mittelspiel",
+    endgame: "Endspiel",
+  };
+  return labels[phase] ?? "Spielphase";
+}
+
+function classificationBadge(classification: string) {
+  const classes: Record<string, string> = {
+    blunder: "border-red-900 bg-red-950/40 text-red-300",
+    missed_mate: "border-rose-900 bg-rose-950/40 text-rose-300",
+    miss: "border-fuchsia-900 bg-fuchsia-950/40 text-fuchsia-300",
+    mistake: "border-orange-900 bg-orange-950/40 text-orange-300",
+    inaccuracy: "border-yellow-900 bg-yellow-950/40 text-yellow-300",
+  };
+  return classes[classification] ?? "border-slate-700 bg-slate-900 text-slate-300";
+}
+
+function movePrefix(moveNumber: number, color: string) {
+  return color === "black" ? `${moveNumber}...` : `${moveNumber}.`;
+}
+
+function errorBarColor(value: number | null) {
+  if (value === null) return "bg-slate-700";
+  if (value >= 15) return "bg-red-500";
+  if (value >= 7) return "bg-amber-400";
+  return "bg-emerald-500";
 }
 
 function MetricCard({
@@ -316,9 +376,9 @@ export default function PlayersPage() {
     : [];
 
   return (
-    <main className="min-h-screen bg-[#080d18] text-slate-100">
+    <main className="min-h-screen bg-gradient-to-b from-[#0b1423] via-[#080d18] to-[#070b14] text-slate-100">
       <header className="border-b border-slate-800 bg-[#0c1422]">
-        <div className="mx-auto flex max-w-[1500px] items-center justify-between gap-4 px-6 py-5">
+        <div className="mx-auto flex max-w-[1320px] items-center justify-between gap-4 px-6 py-5">
           <div>
             <div className="text-xs font-bold tracking-[0.3em] text-emerald-400">
               CHESS INTELLIGENCE
@@ -337,7 +397,7 @@ export default function PlayersPage() {
         </div>
       </header>
 
-      <div className="mx-auto max-w-[1500px] space-y-6 px-6 py-8">
+      <div className="mx-auto max-w-[1320px] space-y-6 px-6 py-8">
         <section className="rounded-2xl border border-slate-800 bg-[#111b2b] p-6">
           <h2 className="text-lg font-semibold">
             Spieler finden
@@ -535,6 +595,88 @@ export default function PlayersPage() {
               />
             </section>
 
+            <section className="rounded-3xl border border-slate-800/90 bg-gradient-to-br from-[#142238] to-[#0d1728] p-6 shadow-xl shadow-black/20">
+              <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
+                <div>
+                  <div className="text-xs font-semibold tracking-[0.18em] text-emerald-400">
+                    SPIELPHASEN
+                  </div>
+                  <h3 className="mt-2 text-xl font-semibold text-white">
+                    Wo entstehen Deine Fehler?
+                  </h3>
+                  <p className="mt-1 text-sm text-slate-400">
+                    Eigene Züge nach Eröffnung, Mittelspiel und Endspiel geordnet.
+                  </p>
+                </div>
+                <p className="text-xs text-slate-500">
+                  Buchzüge und nicht bewertete Züge zählen nicht zur Fehlerquote.
+                </p>
+              </div>
+
+              <div className="mt-5 grid gap-3 md:grid-cols-3">
+                {report.phase_breakdown.map((phase) => {
+                  const phaseColor =
+                    phase.phase === "opening"
+                      ? "bg-sky-400"
+                      : phase.phase === "middlegame"
+                        ? "bg-violet-400"
+                        : "bg-amber-400";
+                  return (
+                    <div
+                      key={phase.phase}
+                      className="rounded-2xl border border-slate-700/80 bg-[#0a1322]/80 p-4"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="font-semibold text-slate-100">{phase.label}</h4>
+                        <span className="rounded-full bg-slate-800 px-2.5 py-1 text-xs text-slate-400">
+                          {phase.games_count} Partien
+                        </span>
+                      </div>
+                      <div className="mt-4 flex items-end justify-between gap-3">
+                        <div>
+                          <div className="text-xs text-slate-500">Fehlerquote</div>
+                          <div className="mt-1 text-2xl font-bold tabular-nums text-white">
+                            {formatPercent(phase.error_rate_percent)}
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <div className="text-xs text-slate-500">Spielerzüge</div>
+                          <div className="mt-1 text-lg font-semibold tabular-nums text-slate-200">
+                            {phase.player_moves}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="mt-4 h-2 overflow-hidden rounded-full bg-slate-800">
+                        <div
+                          className={`h-full rounded-full ${phaseColor}`}
+                          style={{
+                            width: `${Math.min(100, Math.max(0, phase.error_rate_percent ?? 0))}%`,
+                          }}
+                        />
+                      </div>
+                      <div className="mt-3 flex flex-wrap justify-between gap-2 text-xs text-slate-500">
+                        <span>{phase.error_moves} Fehlerzüge</span>
+                        <span>
+                          Ø Verlust {formatPawns(phase.average_centipawn_loss_pawns)}
+                        </span>
+                      </div>
+                      {phase.quality_moves === 0 && (
+                        <p className="mt-2 text-xs text-slate-600">
+                          Noch keine auswertbaren Züge in dieser Phase.
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="mt-4 text-xs leading-5 text-slate-500">
+                Einordnung nach Stellungsmaterial und Zugnummer: Eröffnung bis einschließlich Zug 12,
+                sofern nicht bereits stark vereinfacht; Endspiel bei sehr wenig Material oder nach
+                Damentausch und deutlicher Materialreduktion. Ein früher Damentausch allein genügt
+                ausdrücklich nicht.
+              </p>
+            </section>
+
             <section className="grid gap-6 xl:grid-cols-2">
               <div className="rounded-2xl border border-slate-800 bg-[#111b2b] p-6">
                 <h3 className="text-lg font-semibold">
@@ -671,170 +813,252 @@ export default function PlayersPage() {
               </div>
             </section>
 
-            <section className="rounded-2xl border border-slate-800 bg-[#111b2b] p-6">
-              <h3 className="text-lg font-semibold">
-                Taktische Hinweise
-              </h3>
-              <p className="mt-1 text-sm text-slate-500">
-                Erkannte Motive und deren Prüfung anhand der
-                vorhandenen Stockfish-Hauptvarianten
-              </p>
-
-              <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                <MetricCard
-                  label="Alle Hinweise"
-                  value={report.tactical_patterns.total_findings}
-                />
-                <MetricCard
-                  label="Bestätigt"
-                  value={
-                    (report.tactical_patterns.confidence_counts.confirmed ?? 0) +
-                    (report.tactical_patterns.confidence_counts.verified ?? 0)
-                  }
-                />
-                <MetricCard
-                  label="Kandidaten"
-                  value={
-                    report.tactical_patterns.confidence_counts.candidate ?? 0
-                  }
-                />
-                <MetricCard
-                  label="Widerlegt / überlagert / unsicher"
-                  value={
-                    (report.tactical_patterns.confidence_counts.refuted ?? 0) +
-                    (report.tactical_patterns.confidence_counts.superseded ?? 0) +
-                    (report.tactical_patterns.confidence_counts.uncertain ?? 0)
-                  }
-                />
+            <section className="rounded-3xl border border-slate-800/90 bg-[#111b2b] p-6 shadow-xl shadow-black/20">
+              <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
+                <div>
+                  <div className="text-xs font-semibold tracking-[0.18em] text-amber-300">
+                    DEIN LERNSTOFF
+                  </div>
+                  <h3 className="mt-2 text-xl font-semibold text-white">
+                    Die wichtigsten Fehler aus Deinen Partien
+                  </h3>
+                  <p className="mt-1 text-sm text-slate-400">
+                    Kritische eigene Züge, nach Schwere und Bewertungsverlust geordnet.
+                  </p>
+                </div>
+                <span className="text-xs text-slate-500">
+                  Höchstens 6 Beispiele statt einer langen Fundliste
+                </span>
               </div>
 
-              {motifEntries.length > 0 ? (
-                <div className="mt-6 grid gap-3 sm:grid-cols-2">
-                  {motifEntries.map(([motif, count]) => (
-                    <div
-                      key={motif}
-                      className="flex items-center justify-between rounded-xl bg-slate-900 p-4"
-                    >
-                      <span className="text-sm text-slate-300">
-                        {MOTIF_LABELS[motif] ?? motif}
-                      </span>
-                      <span className="text-lg font-semibold text-white">
-                        {count}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="mt-5 text-sm text-slate-500">
-                  Keine taktischen Hinweise vorhanden.
+              {report.learning_examples.length === 0 ? (
+                <p className="mt-6 rounded-xl border border-dashed border-slate-700 p-5 text-sm text-slate-500">
+                  Noch keine kritischen Spielerzüge mit verwertbarer Engine-Empfehlung vorhanden.
                 </p>
-              )}
-
-              {report.tactical_patterns.examples.length > 0 && (
-                <div className="mt-6 space-y-3">
-                  <h4 className="text-sm font-semibold text-slate-300">
-                    Beispiele aus den Partien
-                  </h4>
-
-                  {report.tactical_patterns.examples.map((example, index) => (
-                    <div
-                      key={`${example.game_id}-${index}`}
-                      className="rounded-xl border border-slate-800 bg-slate-900 p-4"
+              ) : (
+                <div className="mt-5 grid gap-3 lg:grid-cols-2">
+                  {report.learning_examples.map((example, index) => (
+                    <article
+                      key={`${example.game_id}-${example.move_number}-${example.color}-${index}`}
+                      className="rounded-2xl border border-slate-800 bg-[#0b1423] p-4 transition hover:border-slate-700"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-sm font-semibold text-white">
-                          Partie #{example.game_id} · {example.player_move}
+                        <span className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${classificationBadge(example.classification)}`}>
+                          {QUALITY_LABELS[example.classification] ?? example.classification}
                         </span>
-                        <span className="text-xs text-emerald-400">
-                          {MOTIF_LABELS[example.motif] ?? example.motif}
+                        <span className="rounded-full border border-slate-700 px-2.5 py-1 text-[11px] text-slate-400">
+                          {phaseLabel(example.phase)}
                         </span>
                       </div>
-                      <p className="mt-2 text-sm text-slate-400">
-                        Beste gegnerische Antwort:{" "}
-                        <span className="font-semibold text-slate-200">
-                          {example.opponent_reply}
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                        <span>
+                          Partie #{example.game_id} · {example.date ?? "Datum unbekannt"}
                         </span>
-                      </p>
-                      <p className="mt-2 text-sm leading-6 text-slate-500">
-                        {example.description}
-                      </p>
-                      <div className="mt-2 text-xs text-slate-600">
-                        Einstufung:{" "}
-                        {confidenceLabel(example.confidence)}
+                        <span>gegen {example.opponent ?? "Unbekannt"}</span>
                       </div>
-                    </div>
+                      <div className="mt-3 grid grid-cols-2 gap-3">
+                        <div className="rounded-xl bg-slate-900/80 p-3">
+                          <div className="text-[11px] text-slate-500">Gespielt</div>
+                          <div className="mt-1 font-mono text-lg font-semibold text-slate-100">
+                            {movePrefix(example.move_number, example.color)} {example.played_move_san}
+                          </div>
+                        </div>
+                        <div className="rounded-xl border border-emerald-900/60 bg-emerald-950/20 p-3">
+                          <div className="text-[11px] text-emerald-300/70">Bessere Möglichkeit</div>
+                          <div className="mt-1 font-mono text-lg font-semibold text-emerald-200">
+                            {example.best_move_san
+                              ? `${movePrefix(example.move_number, example.color)} ${example.best_move_san}`
+                              : "Nicht hinterlegt"}
+                          </div>
+                        </div>
+                      </div>
+                      {example.explanation ? (
+                        <p className="mt-3 text-sm leading-6 text-slate-300">
+                          {example.explanation}
+                        </p>
+                      ) : (
+                        <p className="mt-3 text-sm text-slate-500">
+                          Der Zug wich deutlich von der stärksten Engine-Empfehlung ab.
+                        </p>
+                      )}
+                      {(example.best_line_san || example.opponent_line_san) && (
+                        <details className="mt-3 rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-2">
+                          <summary className="cursor-pointer text-xs font-medium text-slate-400 hover:text-slate-200">
+                            Engine-Fortsetzung anzeigen
+                          </summary>
+                          {example.best_line_san && (
+                            <p className="mt-2 text-xs leading-5 text-slate-300">
+                              Beste Variante: <span className="font-mono">{example.best_line_san}</span>
+                            </p>
+                          )}
+                          {example.opponent_line_san && (
+                            <p className="mt-2 text-xs leading-5 text-slate-400">
+                              Nach dem gespielten Zug: <span className="font-mono">{example.opponent_line_san}</span>
+                            </p>
+                          )}
+                        </details>
+                      )}
+                    </article>
                   ))}
                 </div>
               )}
 
-              <p className="mt-5 text-xs leading-5 text-slate-500">
-                Ein taktischer Kandidat ist noch kein Beweis für einen
-                tatsächlichen Materialgewinn. Die Gewinnbarkeit muss
-                gesondert geprüft werden.
-              </p>
+              <details className="mt-5 rounded-2xl border border-slate-800 bg-[#0b1423] p-4">
+                <summary className="cursor-pointer text-sm font-semibold text-slate-300 hover:text-white">
+                  Erkannte taktische Muster ({report.tactical_patterns.total_findings})
+                </summary>
+                <p className="mt-2 text-xs leading-5 text-slate-500">
+                  Diese Motive ergänzen die Fehlerbeispiele. Ein Kandidat ist noch kein Beweis
+                  für einen tatsächlichen Materialgewinn.
+                </p>
+                {motifEntries.length > 0 ? (
+                  <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                    {motifEntries.slice(0, 6).map(([motif, count]) => (
+                      <div
+                        key={motif}
+                        className="flex items-center justify-between rounded-xl bg-slate-900 px-3 py-2"
+                      >
+                        <span className="text-xs text-slate-300">
+                          {MOTIF_LABELS[motif] ?? motif}
+                        </span>
+                        <span className="text-sm font-semibold tabular-nums text-white">{count}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mt-3 text-xs text-slate-500">Noch keine Motive erfasst.</p>
+                )}
+              </details>
             </section>
 
-            <section className="rounded-2xl border border-slate-800 bg-[#111b2b] p-6">
-              <h3 className="text-lg font-semibold">
-                Entwicklung über die Partien
-              </h3>
-              <p className="mt-1 text-sm text-slate-500">
-                Fehlerquote und Zugqualität der letzten analysierten Partien
-              </p>
+            <section className="rounded-3xl border border-slate-800/90 bg-[#111b2b] p-6 shadow-xl shadow-black/20">
+              <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-end">
+                <div>
+                  <div className="text-xs font-semibold tracking-[0.18em] text-sky-300">
+                    FORTSCHRITT
+                  </div>
+                  <h3 className="mt-2 text-xl font-semibold text-white">
+                    Entwicklung über Deine Partien
+                  </h3>
+                  <p className="mt-1 text-sm text-slate-400">
+                    Fehlerquote je Partie, zeitlich geordnet – links älter, rechts neuer.
+                  </p>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="rounded-xl border border-slate-700 bg-slate-900/70 px-4 py-3">
+                    <div className="text-[11px] text-slate-500">Letzte Partie</div>
+                    <div className="mt-1 text-xl font-bold tabular-nums text-white">
+                      {report.game_trend.length > 0
+                        ? formatPercent(report.game_trend[report.game_trend.length - 1].error_rate_percent)
+                        : "–"}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-slate-700 bg-slate-900/70 px-4 py-3">
+                    <div className="text-[11px] text-slate-500">Gewichteter Schnitt · letzte 5</div>
+                    <div className="mt-1 text-xl font-bold tabular-nums text-white">
+                      {report.game_trend.length > 0
+                        ? formatPercent(report.game_trend[report.game_trend.length - 1].rolling_error_rate_percent)
+                        : "–"}
+                    </div>
+                  </div>
+                </div>
+              </div>
 
               {report.game_trend.length === 0 ? (
-                <p className="mt-5 text-sm text-slate-500">
+                <p className="mt-5 rounded-xl border border-dashed border-slate-700 p-5 text-sm text-slate-500">
                   Noch keine abgeschlossenen Partien vorhanden.
                 </p>
               ) : (
-                <div className="mt-5 space-y-3">
-                  {[...report.game_trend].reverse().map((game) => (
-                    <div
-                      key={game.game_id}
-                      className="rounded-xl border border-slate-800 bg-slate-900 p-4"
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div>
-                          <div className="font-semibold text-white">
-                            Partie #{game.game_id}
-                            <span className="ml-2 text-sm font-normal text-slate-400">
-                              gegen {game.opponent ?? "Unbekannt"}
-                            </span>
+                <>
+                  <div className="mt-6 rounded-2xl border border-slate-800 bg-[#0a1322] p-4">
+                    <div className="mb-3 flex items-center justify-between gap-3 text-xs text-slate-500">
+                      <span>Fehlerquote je Partie</span>
+                      <span>Skala: 0–100 %</span>
+                    </div>
+                    <div className="flex h-44 min-w-0 items-end gap-1 overflow-x-auto pb-2">
+                      {report.game_trend.map((game, index) => (
+                        <div
+                          key={game.game_id}
+                          className="flex h-full min-w-[22px] flex-1 flex-col items-center justify-end gap-2"
+                          title={`Partie #${game.game_id} · ${game.date ?? "Datum unbekannt"} · gegen ${game.opponent ?? "Unbekannt"} · Fehlerquote ${formatPercent(game.error_rate_percent)} · ${game.error_moves} Fehler bei ${game.quality_moves} auswertbaren Zügen`}
+                        >
+                          <div className="flex h-36 w-full items-end rounded-t-md bg-slate-900/80 p-0.5">
+                            <div
+                              className={`w-full rounded-t-sm ${errorBarColor(game.error_rate_percent)}`}
+                              style={{
+                                height: game.error_rate_percent === null
+                                  ? "0%"
+                                  : `${Math.max(2, Math.min(100, game.error_rate_percent))}%`,
+                              }}
+                            />
                           </div>
-                          <div className="mt-1 text-xs text-slate-500">
-                            {game.date ?? "Datum unbekannt"} ·{" "}
-                            {colorLabel(game.color)} · {resultLabel(game.result)}
-                          </div>
+                          <span className="text-[9px] tabular-nums text-slate-600">
+                            {index + 1}
+                          </span>
                         </div>
+                      ))}
+                    </div>
+                    <div className="mt-1 flex items-center justify-between text-[10px] text-slate-600">
+                      <span>Älteste Partie</span>
+                      <span>Neueste Partie</span>
+                    </div>
+                  </div>
 
-                        <div className="text-right">
-                          <div className="font-mono text-lg font-semibold text-white">
-                            {formatPercent(game.error_rate_percent)}
+                  <div className="mt-5">
+                    <div className="mb-3 flex items-center justify-between gap-3">
+                      <h4 className="text-sm font-semibold text-slate-200">
+                        Die letzten fünf Partien
+                      </h4>
+                      <span className="text-xs text-slate-500">
+                        Fehler / auswertbare Züge
+                      </span>
+                    </div>
+                    <div className="overflow-hidden rounded-2xl border border-slate-800">
+                      <div className="hidden grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_90px_130px] gap-3 bg-slate-900/80 px-4 py-2 text-[11px] uppercase tracking-wide text-slate-500 sm:grid">
+                        <span>Partie / Gegner</span>
+                        <span>Datum · Farbe · Ergebnis</span>
+                        <span className="text-right">Fehler</span>
+                        <span className="text-right">Fehlerquote</span>
+                      </div>
+                      {[...report.game_trend].slice(-5).reverse().map((game) => (
+                        <div
+                          key={game.game_id}
+                          className="grid gap-2 border-t border-slate-800 bg-[#0b1423] px-4 py-3 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_90px_130px] sm:items-center sm:gap-3"
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate text-sm font-medium text-slate-200">
+                              Partie #{game.game_id} · {game.opponent ?? "Unbekannt"}
+                            </div>
                           </div>
                           <div className="text-xs text-slate-500">
-                            Fehlerquote
+                            {game.date ?? "Datum unbekannt"} · {colorLabel(game.color)} · {resultLabel(game.result)}
+                          </div>
+                          <div className="text-xs text-slate-400 sm:text-right">
+                            {game.error_moves} / {game.quality_moves}
+                          </div>
+                          <div className="flex items-center justify-between gap-3 sm:justify-end">
+                            <div className="h-1.5 w-16 overflow-hidden rounded-full bg-slate-800 sm:w-20">
+                              <div
+                                className={`h-full ${errorBarColor(game.error_rate_percent)}`}
+                                style={{ width: `${Math.min(100, Math.max(0, game.error_rate_percent ?? 0))}%` }}
+                              />
+                            </div>
+                            <span className="w-14 text-right font-mono text-sm text-white">
+                              {formatPercent(game.error_rate_percent)}
+                            </span>
                           </div>
                         </div>
-                      </div>
-
-                      <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-xs text-slate-400">
-                        <span>{game.analyzed_moves} Züge</span>
-                        <span>{game.best_moves} beste</span>
-                        <span>{game.good_moves} gute</span>
-                        <span>{game.inaccuracies} ungenaue</span>
-                        <span>{game.mistakes} Fehler</span>
-                        <span>{game.blunders} Patzer</span>
-                        <span>{game.missed_mates} verpasste Matts</span>
-                        <span>{game.book_moves} Buchzüge</span>
-                        <span>{game.brilliant_moves} brillante</span>
-                        <span>{game.great_moves} großartige</span>
-                        <span>{game.excellent_moves} ausgezeichnete</span>
-                        <span>{game.miss_moves} Misses</span>
-                      </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
+                  </div>
+                </>
               )}
+
+              <p className="mt-4 text-xs leading-5 text-slate-500">
+                Der gleitende Wert fasst bis zu fünf Partien zusammen und gewichtet nach der Zahl
+                auswertbarer Spielerzüge. Dadurch verzerrt eine sehr kurze Partie den Verlauf weniger.
+                Buchzüge und nicht klassifizierte Stellungen sind ausgenommen.
+              </p>
             </section>
 
             <section className="rounded-2xl border border-slate-800 bg-[#111b2b] p-6">
