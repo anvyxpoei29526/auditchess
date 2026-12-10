@@ -2224,6 +2224,52 @@ def get_game(
         .all()
     )
 
+    # Ältere Analysen besitzen für ruhige, gute Züge noch keine Erklärung.
+    # Diese wird beim Abruf aus den bereits gespeicherten Stellungen ergänzt,
+    # ohne eine neue Stockfish-Suche oder eine Änderung der Datenbank auszulösen.
+    from app.services.move_explanations import build_move_explanation
+
+    explanations_by_move = {}
+    positional_classes = {"book", "best", "excellent", "good", "great", "brilliant"}
+    for move in moves:
+        explanation = move.explanation
+        if (
+            not explanation
+            and move.classification in positional_classes
+            and move.fen_before
+            and move.fen_after
+            and move.uci
+        ):
+            mover_is_white = (move.color or "").strip().casefold() == "white"
+            before_cp = move.evaluation_before_cp
+            after_cp = move.evaluation_after_cp
+            before_mate = move.mate_before_white
+            after_mate = move.mate_after_white
+            if not mover_is_white:
+                before_cp = -before_cp if before_cp is not None else None
+                after_cp = -after_cp if after_cp is not None else None
+                before_mate = -before_mate if before_mate is not None else None
+                after_mate = -after_mate if after_mate is not None else None
+
+            explanation = build_move_explanation(
+                classification=move.classification,
+                before_fen=move.fen_before,
+                after_fen=move.fen_after,
+                move_number=move.move_number,
+                mover_is_white=mover_is_white,
+                played_move_uci=move.uci,
+                played_move_san=move.san,
+                best_move_san=move.best_move_san,
+                opponent_best_move_san=move.opponent_best_move_san,
+                opponent_pv=None,
+                opponent_pv_san=move.opponent_pv_san,
+                before_cp_for_mover=before_cp,
+                after_cp_for_mover=after_cp,
+                before_mate_for_mover=before_mate,
+                after_mate_for_mover=after_mate,
+            )
+        explanations_by_move[move.id] = explanation
+
     findings_by_move = {}
 
     if moves:
@@ -2275,7 +2321,7 @@ def get_game(
                 "mate_after_white": move.mate_after_white,
                 "evaluation_loss_cp": move.evaluation_loss_cp,
 		"classification": move.classification,
-                "explanation": move.explanation,
+                "explanation": explanations_by_move.get(move.id),
                 "depth": move.depth,
                 "nodes": move.nodes,
                 "pv_san": move.pv_san,
