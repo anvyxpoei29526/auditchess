@@ -157,6 +157,14 @@ type PlayerPuzzleResponse = {
   puzzles: PlayerPuzzle[];
 };
 
+type PuzzleBestReplyResult = {
+  done: boolean;
+  message: string;
+  fen: string;
+  move_uci: string | null;
+  move_san: string | null;
+};
+
 type PlayerSuggestion = {
   name: string;
   games_count: number;
@@ -300,6 +308,11 @@ export default function PlayersPage() {
   const [puzzleBusy, setPuzzleBusy] = useState(false);
   const [puzzleError, setPuzzleError] = useState("");
   const [puzzleResult, setPuzzleResult] = useState<PuzzleAttemptResult | null>(null);
+  const [puzzleContinuation, setPuzzleContinuation] = useState(false);
+  const [puzzleTurnHistory, setPuzzleTurnHistory] = useState<string[]>([]);
+  const [puzzleAwaitingEngine, setPuzzleAwaitingEngine] = useState(false);
+  const [puzzleContinuationDone, setPuzzleContinuationDone] = useState(false);
+  const [lastEngineMove, setLastEngineMove] = useState<string | null>(null);
   const [puzzleStats, setPuzzleStats] = useState({
     total: 0,
     solved: 0,
@@ -364,6 +377,11 @@ export default function PlayersPage() {
       setSelectedPuzzleSquare(null);
       setLegalPuzzleTargets([]);
       setPuzzleResult(null);
+      setPuzzleContinuation(false);
+      setPuzzleTurnHistory([]);
+      setPuzzleAwaitingEngine(false);
+      setPuzzleContinuationDone(false);
+      setLastEngineMove(null);
       setPuzzleStats({ total: 0, solved: 0, remaining: 0 });
       return;
     }
@@ -397,6 +415,11 @@ export default function PlayersPage() {
         setPuzzles(loadedPuzzles);
         setSelectedPuzzleSquare(null);
         setLegalPuzzleTargets([]);
+        setPuzzleContinuation(false);
+        setPuzzleTurnHistory([]);
+        setPuzzleAwaitingEngine(false);
+        setPuzzleContinuationDone(false);
+        setLastEngineMove(null);
         setPuzzleStats({
           total: data.total ?? loadedPuzzles.length,
           solved: data.solved ?? loadedPuzzles.filter((item) => item.solved).length,
@@ -470,6 +493,11 @@ export default function PlayersPage() {
       ));
       if (result.correct) {
         setPuzzleFen(resultingFen);
+        setPuzzleTurnHistory([currentPuzzle.fen]);
+        setPuzzleContinuation(false);
+        setPuzzleAwaitingEngine(false);
+        setPuzzleContinuationDone(false);
+        setLastEngineMove(null);
         setPuzzleStats((stats) => ({
           ...stats,
           solved: Math.min(stats.total, stats.solved + (currentPuzzle.solved ? 0 : 1)),
@@ -485,6 +513,107 @@ export default function PlayersPage() {
     }
   }
 
+  async function requestPuzzleBestReply(positionFen: string) {
+    if (!currentPuzzle || !report?.player || puzzleBusy) return;
+
+    setPuzzleBusy(true);
+    setPuzzleAwaitingEngine(true);
+    setPuzzleError("");
+    try {
+      const response = await fetch(
+        `${API}/api/players/puzzles/${currentPuzzle.id}/best-reply`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            player_name: report.player,
+            fen: positionFen,
+          }),
+        }
+      );
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) {
+        const detail = payload && typeof payload === "object" && "detail" in payload
+          ? (payload as { detail: unknown }).detail
+          : null;
+        throw new Error(typeof detail === "string" ? detail : "Der gegnerische Zug konnte nicht ermittelt werden.");
+      }
+
+      const result = payload as PuzzleBestReplyResult;
+      setPuzzleFen(result.fen);
+      setLastEngineMove(result.move_san);
+      setPuzzleContinuationDone(result.done);
+      setPuzzleAwaitingEngine(false);
+      setSelectedPuzzleSquare(null);
+      setLegalPuzzleTargets([]);
+    } catch (err) {
+      setPuzzleAwaitingEngine(true);
+      setPuzzleError(
+        err instanceof Error
+          ? err.message
+          : "Der gegnerische Zug konnte nicht ermittelt werden."
+      );
+    } finally {
+      setPuzzleBusy(false);
+    }
+  }
+
+  function startPuzzleContinuation() {
+    if (!currentPuzzle || !puzzleResult?.correct || puzzleBusy) return;
+    setPuzzleContinuation(true);
+    setPuzzleTurnHistory([currentPuzzle.fen]);
+    setPuzzleContinuationDone(false);
+    setLastEngineMove(null);
+    void requestPuzzleBestReply(puzzleFen || currentPuzzle.fen);
+  }
+
+  function undoPuzzleTurn() {
+    if (!currentPuzzle || puzzleTurnHistory.length === 0 || puzzleBusy) return;
+    const previousFen = puzzleTurnHistory[puzzleTurnHistory.length - 1];
+    const remaining = puzzleTurnHistory.slice(0, -1);
+    setPuzzleFen(previousFen);
+    setPuzzleTurnHistory(remaining);
+    setSelectedPuzzleSquare(null);
+    setLegalPuzzleTargets([]);
+    setPuzzleAwaitingEngine(false);
+    setPuzzleContinuationDone(false);
+    setLastEngineMove(null);
+    if (remaining.length === 0) {
+      setPuzzleContinuation(false);
+      setPuzzleResult(null);
+    } else {
+      setPuzzleContinuation(true);
+    }
+    setPuzzleError("");
+  }
+
+  function restartPuzzle() {
+    if (!currentPuzzle || puzzleBusy) return;
+    setPuzzleFen(currentPuzzle.fen);
+    setPuzzleResult(null);
+    setPuzzleContinuation(false);
+    setPuzzleTurnHistory([]);
+    setPuzzleAwaitingEngine(false);
+    setPuzzleContinuationDone(false);
+    setLastEngineMove(null);
+    setSelectedPuzzleSquare(null);
+    setLegalPuzzleTargets([]);
+    setPuzzleError("");
+  }
+
+  function playPuzzleMove(moveUci: string, resultingFen: string, previousFen: string) {
+    setSelectedPuzzleSquare(null);
+    setLegalPuzzleTargets([]);
+    if (puzzleContinuation) {
+      setPuzzleTurnHistory((history) => [...history, previousFen]);
+      setPuzzleFen(resultingFen);
+      setLastEngineMove(null);
+      void requestPuzzleBestReply(resultingFen);
+    } else {
+      void submitPuzzleMove(moveUci, resultingFen);
+    }
+  }
+
   function handlePuzzlePieceDrop({
     sourceSquare,
     targetSquare,
@@ -493,8 +622,9 @@ export default function PlayersPage() {
       !currentPuzzle
       || !targetSquare
       || puzzleBusy
-      || puzzleResult?.correct
-      || puzzleResult?.revealed
+      || puzzleAwaitingEngine
+      || puzzleContinuationDone
+      || (!puzzleContinuation && (puzzleResult?.correct || puzzleResult?.revealed))
     ) {
       return false;
     }
@@ -504,6 +634,7 @@ export default function PlayersPage() {
 
     try {
       const position = new Chess(puzzleFen || currentPuzzle.fen);
+      const previousFen = position.fen();
       const movingPiece = position.get(sourceSquare as Square);
       const isPromotion =
         movingPiece?.type === "p"
@@ -516,7 +647,7 @@ export default function PlayersPage() {
       if (!played) return false;
 
       const moveUci = `${played.from}${played.to}${played.promotion ?? ""}`;
-      void submitPuzzleMove(moveUci, position.fen());
+      playPuzzleMove(moveUci, position.fen(), previousFen);
     } catch {
       return false;
     }
@@ -529,8 +660,9 @@ export default function PlayersPage() {
     if (
       !currentPuzzle
       || puzzleBusy
-      || puzzleResult?.correct
-      || puzzleResult?.revealed
+      || puzzleAwaitingEngine
+      || puzzleContinuationDone
+      || (!puzzleContinuation && (puzzleResult?.correct || puzzleResult?.revealed))
     ) {
       setSelectedPuzzleSquare(null);
       setLegalPuzzleTargets([]);
@@ -554,6 +686,7 @@ export default function PlayersPage() {
       const chosenMove = selectedMoves.find((move) => move.to === clickedSquare);
 
       if (chosenMove) {
+        const previousFen = position.fen();
         const movingPiece = position.get(selectedPuzzleSquare as Square);
         const isPromotion =
           movingPiece?.type === "p"
@@ -566,9 +699,7 @@ export default function PlayersPage() {
 
         if (played) {
           const moveUci = `${played.from}${played.to}${played.promotion ?? ""}`;
-          setSelectedPuzzleSquare(null);
-          setLegalPuzzleTargets([]);
-          void submitPuzzleMove(moveUci, position.fen());
+          playPuzzleMove(moveUci, position.fen(), previousFen);
           return;
         }
       }
@@ -644,6 +775,11 @@ export default function PlayersPage() {
     }
 
     setPuzzleResult(null);
+    setPuzzleContinuation(false);
+    setPuzzleTurnHistory([]);
+    setPuzzleAwaitingEngine(false);
+    setPuzzleContinuationDone(false);
+    setLastEngineMove(null);
     setSelectedPuzzleSquare(null);
     setLegalPuzzleTargets([]);
     setPuzzleError("");
@@ -1236,7 +1372,10 @@ export default function PlayersPage() {
                         options={{
                           position: puzzleFen || currentPuzzle.fen,
                           boardOrientation: currentPuzzle.color,
-                          allowDragging: !puzzleBusy && !puzzleResult?.correct && !puzzleResult?.revealed,
+                          allowDragging: !puzzleBusy
+                            && !puzzleAwaitingEngine
+                            && !puzzleContinuationDone
+                            && (puzzleContinuation || (!puzzleResult?.correct && !puzzleResult?.revealed)),
                           showNotation: true,
                           onPieceDrop: handlePuzzlePieceDrop,
                           onSquareClick: handlePuzzleSquareClick,
@@ -1293,7 +1432,38 @@ export default function PlayersPage() {
 
                     {puzzleBusy && (
                       <div className="mt-3 rounded-xl border border-slate-700 bg-slate-900/70 p-3 text-sm text-slate-400">
-                        Stockfish prüft Deinen Zug ...
+                        {puzzleContinuation ? "Stockfish ermittelt den besten gegnerischen Zug ..." : "Stockfish prüft Deinen Zug ..."}
+                      </div>
+                    )}
+
+                    {puzzleContinuation && (
+                      <div className="mt-3 rounded-xl border border-sky-900/70 bg-sky-950/20 p-4">
+                        <div className="text-xs font-semibold tracking-wide text-sky-300">
+                          PARTIE-FORTSETZUNG
+                        </div>
+                        {lastEngineMove && (
+                          <p className="mt-2 text-sm text-slate-200">
+                            Bester gegnerischer Zug: <span className="font-mono font-semibold text-sky-200">{lastEngineMove}</span>
+                          </p>
+                        )}
+                        {puzzleContinuationDone ? (
+                          <p className="mt-2 text-sm text-slate-300">Die Stellung ist beendet.</p>
+                        ) : puzzleAwaitingEngine && !puzzleBusy ? (
+                          <div className="mt-2">
+                            <p className="text-xs text-amber-200">Die Engine-Antwort steht noch aus.</p>
+                            <button
+                              type="button"
+                              onClick={() => void requestPuzzleBestReply(puzzleFen)}
+                              className="mt-2 rounded-lg border border-slate-600 px-3 py-2 text-xs text-slate-200 hover:border-sky-600"
+                            >
+                              Enginezug wiederholen
+                            </button>
+                          </div>
+                        ) : (
+                          <p className="mt-2 text-xs text-slate-400">
+                            Du bist wieder am Zug. Nach Deinem Zug antwortet Stockfish automatisch.
+                          </p>
+                        )}
                       </div>
                     )}
 
@@ -1337,6 +1507,36 @@ export default function PlayersPage() {
                     )}
 
                     <div className="mt-auto flex flex-wrap gap-2 pt-4">
+                      {puzzleResult?.correct && !puzzleContinuation && (
+                        <button
+                          type="button"
+                          onClick={startPuzzleContinuation}
+                          disabled={puzzleBusy}
+                          className="rounded-xl bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-sky-500 disabled:opacity-50"
+                        >
+                          Partie fortsetzen
+                        </button>
+                      )}
+                      {(puzzleResult?.correct || puzzleResult?.revealed || puzzleContinuation) && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={undoPuzzleTurn}
+                            disabled={puzzleBusy || puzzleTurnHistory.length === 0}
+                            className="rounded-xl border border-slate-700 px-4 py-2.5 text-sm text-slate-300 transition hover:border-slate-500 hover:text-white disabled:opacity-40"
+                          >
+                            Zug zurück
+                          </button>
+                          <button
+                            type="button"
+                            onClick={restartPuzzle}
+                            disabled={puzzleBusy}
+                            className="rounded-xl border border-slate-700 px-4 py-2.5 text-sm text-slate-300 transition hover:border-slate-500 hover:text-white disabled:opacity-40"
+                          >
+                            Neu starten
+                          </button>
+                        </>
+                      )}
                       {!puzzleResult?.correct && !puzzleResult?.revealed && (
                         <button
                           type="button"
