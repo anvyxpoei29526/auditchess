@@ -2742,8 +2742,9 @@ export default function Home() {
                             </label>
 
                             <p className="text-[11px] leading-5 text-slate-500 sm:col-span-2">
-                              Eine Änderung dieser Werte startet automatisch
-                              eine neue Analyse der aktuellen Stellung.
+                              Diese Suchbegrenzung und Variantenanzahl gelten
+                              sowohl für die aktuelle Stellung als auch für
+                              „Gesamte Partie neu analysieren“.
                             </p>
                           </div>
                         </details>
