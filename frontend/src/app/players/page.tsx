@@ -1330,7 +1330,7 @@ export default function PlayersPage() {
                 <div className="mt-6 rounded-2xl border border-slate-800 bg-slate-950/40 p-8 text-center text-sm text-slate-400">
                   Deine Rätsel werden aus den analysierten Partien zusammengestellt ...
                 </div>
-              ) : puzzleError ? (
+              ) : puzzleError && !currentPuzzle ? (
                 <div className="mt-6 rounded-xl border border-red-900/70 bg-red-950/30 p-4 text-sm text-red-300">
                   {puzzleError}
                 </div>
@@ -1352,7 +1352,13 @@ export default function PlayersPage() {
                   </p>
                 </div>
               ) : (
-                <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1.05fr)_minmax(300px,0.95fr)]">
+                <div>
+                  {puzzleError && (
+                    <div className="mb-4 rounded-xl border border-red-900/70 bg-red-950/30 p-3 text-sm text-red-300">
+                      {puzzleError}
+                    </div>
+                  )}
+                  <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1.05fr)_minmax(300px,0.95fr)]">
                   <div className="mx-auto w-full max-w-[500px]">
                     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                       <div>
