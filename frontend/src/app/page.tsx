@@ -2116,18 +2116,24 @@ export default function Home() {
                       <div className={`rounded-xl border p-3 ${
                         tacticalMove.classification === "blunder"
                           ? "border-red-900/70 bg-red-950/20"
-                          : "border-orange-900/70 bg-orange-950/20"
+                          : tacticalMove.classification === "miss"
+                            ? "border-sky-900/70 bg-sky-950/20"
+                            : "border-orange-900/70 bg-orange-950/20"
                       }`}>
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <h3 className="text-sm font-semibold text-slate-100">
                             {tacticalMove.classification === "blunder"
                               ? "Warum war das ein Patzer?"
-                              : "Warum war das ein Fehler?"}
+                              : tacticalMove.classification === "miss"
+                                ? "Welche Gewinnchance hast du verpasst?"
+                                : "Warum war das ein Fehler?"}
                           </h3>
                           <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
                             tacticalMove.classification === "blunder"
                               ? "border-red-800 text-red-300"
-                              : "border-orange-800 text-orange-300"
+                              : tacticalMove.classification === "miss"
+                                ? "border-sky-800 text-sky-300"
+                                : "border-orange-800 text-orange-300"
                           }`}>
                             {classificationLabel(tacticalMove.classification)}
                           </span>
@@ -2137,7 +2143,9 @@ export default function Home() {
                         </p>
                         {tacticalMove.best_move_san && (
                           <p className="mt-2 text-xs text-slate-400">
-                            Bessere Möglichkeit: {tacticalMove.best_move_san}
+                            {tacticalMove.classification === "miss"
+                              ? "Verpasste Gewinnchance"
+                              : "Bessere Möglichkeit"}: {tacticalMove.best_move_san}
                           </p>
                         )}
                         {tacticalMove.opponent_pv_san && (
