@@ -151,6 +151,10 @@ def detect_intermezzo_candidate(
             captured_type,
             "Figur",
         )
+        capturer_name = PIECE_NAMES.get(
+            previous_capture_context.get("capturer_piece_type"),
+            "Figur",
+        )
 
         return {
             "motif": "zwischenzug_candidate",
@@ -161,15 +165,20 @@ def detect_intermezzo_candidate(
             "target_squares": chess.square_name(target_square),
             "confidence": "candidate",
             "description": (
-                f"Nach dem gegnerischen Schlag einer "
-                f"{captured_name}-Figur spielt der Spieler "
-                f"{played_move_san} als Zwischenzug und gibt Schach. "
-                f"Nach der Engine-Antwort {reply_san} folgt "
-                f"{recapture_san}, womit der zuvor schlagende Stein "
-                f"auf {chess.square_name(target_square)} "
-                "zurückgewonnen wird. "
-                "Dies ist ein Zwischenzug-Kandidat; die vollständige "
-                "taktische Bewertung erfordert eine vertiefte Prüfung."
+                f"Der Gegner schlug zuvor mit seiner "
+                f"{capturer_name} auf "
+                f"{chess.square_name(target_square)} eine "
+                f"{captured_name}-Figur. Statt sofort zurückzuschlagen, "
+                f"setzt der Spieler mit {played_move_san} ein Schach "
+                "dazwischen. Dieses Schach zwingt den Gegner zunächst "
+                f"zur Antwort {reply_san}; danach kann mit "
+                f"{recapture_san} der schlagende Stein auf "
+                f"{chess.square_name(target_square)} zurückgenommen "
+                "werden. Der Zweck des Zwischenzugs ist, durch das "
+                "Schach ein Tempo zu gewinnen und erst danach den "
+                "Materialtausch zu vollenden. Die Engine-Hauptvariante "
+                "stützt diese Idee; die vollständige Stellung bleibt "
+                "maßgeblich."
             ),
         }
 
@@ -236,7 +245,12 @@ def detect_forced_mate_finding(
         if move not in board.legal_moves:
             break
 
-        line.append(board.san(move))
+        move_prefix = (
+            f"{board.fullmove_number}."
+            if board.turn == chess.WHITE
+            else f"{board.fullmove_number}..."
+        )
+        line.append(f"{move_prefix}{board.san(move)}")
         board.push(move)
         last_move = move
 
@@ -289,8 +303,10 @@ def detect_forced_mate_finding(
         "target_squares": target_square_name,
         "confidence": confidence,
         "description": (
-            f"Stockfish weist forciertes Matt für "
-            f"{mate_side_name} in {abs(mate_for_player)} "
-            f"Zügen aus. {variation_text}{ending}"
+            f"Stockfish berechnet eine erzwungene Mattfolge für "
+            f"{mate_side_name} in {abs(mate_for_player)} Zügen. "
+            f"{variation_text}{ending} Die angezeigte Folge zeigt, "
+            "wie die verteidigende Seite den Mattangriff nicht mehr "
+            "vollständig abwenden kann."
         ),
     }
