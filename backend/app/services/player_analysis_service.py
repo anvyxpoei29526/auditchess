@@ -521,6 +521,7 @@ def build_player_intelligence(
             "date": game.game_date,
             "opponent": opponent,
             "move_number": move.move_number,
+            "ply": move.ply,
             "color": move.color,
             "classification": move.classification,
             "played_move_san": move.san,
