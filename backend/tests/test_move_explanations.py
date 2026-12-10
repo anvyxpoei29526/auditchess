@@ -128,6 +128,40 @@ class MoveExplanationTests(unittest.TestCase):
         self.assertNotIn("deinen Dame", explanation)
         self.assertIn("Nach 7... f5", explanation)
 
+    def test_king_move_into_pawn_shelter_gets_positional_explanation(self):
+        before_fen = "7k/8/8/8/5PPP/4K3/8/8 w - - 0 1"
+        before_board = chess.Board(before_fen)
+        played = chess.Move.from_uci("e3f3")
+        self.assertIn(played, before_board.legal_moves)
+
+        after_board = before_board.copy(stack=False)
+        after_board.push(played)
+
+        explanation = build_move_explanation(
+            classification="best",
+            before_fen=before_fen,
+            after_fen=after_board.fen(),
+            move_number=14,
+            mover_is_white=True,
+            played_move_uci=played.uci(),
+            played_move_san="Kf3",
+            best_move_san="Kf3",
+            opponent_best_move_san=None,
+            opponent_pv=None,
+            opponent_pv_san=None,
+            before_cp_for_mover=20,
+            after_cp_for_mover=20,
+            before_mate_for_mover=None,
+            after_mate_for_mover=None,
+        )
+
+        self.assertIsNotNone(explanation)
+        self.assertIn("König", explanation)
+        self.assertIn("Bauernschirm", explanation)
+        self.assertIn("wächst von 1 auf 2 Bauern", explanation)
+        self.assertIn("Königssicherheit", explanation)
+
+
     def test_ordinary_move_does_not_get_a_blunder_explanation(self):
         explanation = build_move_explanation(
             classification="good",
