@@ -395,7 +395,7 @@ export default function PlayersPage() {
         });
 
         const firstUnsolved = loadedPuzzles.findIndex((item) => !item.solved);
-        const initialIndex = firstUnsolved >= 0 ? firstUnsolved : 0;
+        const initialIndex = firstUnsolved >= 0 ? firstUnsolved : loadedPuzzles.length;
         setPuzzleIndex(initialIndex);
         setPuzzleFen(loadedPuzzles[initialIndex]?.fen ?? "");
       } catch (err) {
@@ -547,27 +547,20 @@ export default function PlayersPage() {
 
   function nextPuzzle() {
     if (!puzzles.length) return;
+
     const nextUnsolved = puzzles.findIndex(
       (item, index) => index > puzzleIndex && !item.solved
     );
+
     if (nextUnsolved >= 0) {
       setPuzzleIndex(nextUnsolved);
+      setPuzzleFen(puzzles[nextUnsolved].fen);
     } else {
-      const firstUnsolved = puzzles.findIndex((item) => !item.solved);
-      if (firstUnsolved >= 0 && firstUnsolved !== puzzleIndex) {
-        setPuzzleIndex(firstUnsolved);
-      }
+      setPuzzleIndex(puzzles.length);
+      setPuzzleFen("");
     }
+
     setPuzzleResult(null);
-    const targetIndex = puzzles.findIndex(
-      (item, index) => index > puzzleIndex && !item.solved
-    );
-    if (targetIndex >= 0) {
-      setPuzzleFen(puzzles[targetIndex].fen);
-    } else {
-      const firstUnsolved = puzzles.findIndex((item) => !item.solved);
-      setPuzzleFen(firstUnsolved >= 0 ? puzzles[firstUnsolved].fen : "");
-    }
     setPuzzleError("");
   }
 
@@ -1123,12 +1116,18 @@ export default function PlayersPage() {
               ) : !currentPuzzle ? (
                 <div className="mt-6 rounded-2xl border border-dashed border-slate-700 bg-slate-950/30 p-8 text-center">
                   <h4 className="font-semibold text-slate-200">
-                    {puzzleStats.total > 0 ? "Alle angezeigten Aufgaben gelöst" : "Noch keine passenden Rätsel"}
+                    {puzzleStats.total === 0
+                      ? "Noch keine passenden Rätsel"
+                      : puzzleStats.remaining === 0
+                        ? "Alle angezeigten Aufgaben gelöst"
+                        : "Alle geladenen Aufgaben durchgesehen"}
                   </h4>
                   <p className="mx-auto mt-2 max-w-xl text-sm leading-6 text-slate-500">
-                    {puzzleStats.total > 0
-                      ? "Du hast die derzeit bereitgestellten Fehlerstellungen gemeistert. Weitere passende Rätsel erscheinen nach neuen Partien oder erneuter Analyse."
-                      : "Nach der vollständigen Analyse Deiner Partien werden hier Patzer, Fehler, verpasste Gewinnchancen und Mattmöglichkeiten als Aufgaben angeboten."}
+                    {puzzleStats.total === 0
+                      ? "Nach der vollständigen Analyse Deiner Partien werden hier Patzer, Fehler, verpasste Gewinnchancen und Mattmöglichkeiten als Aufgaben angeboten."
+                      : puzzleStats.remaining === 0
+                        ? "Du hast die derzeit bereitgestellten Fehlerstellungen gemeistert. Weitere passende Rätsel erscheinen nach neuen Partien oder erneuter Analyse."
+                        : `Noch ${puzzleStats.remaining} Aufgaben sind offen. Lade die Spieleranalyse erneut, um ungelöste Stellungen wieder aufzunehmen.`}
                   </p>
                 </div>
               ) : (
