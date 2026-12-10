@@ -77,6 +77,7 @@ type MoveRating = {
   evaluation_after_cp: number | null;
   mate_before_white: number | null;
   mate_after_white: number | null;
+  explanation?: string | null;
 };
 
 const MOVE_ICON_FILES: Record<string, string> = {
@@ -217,6 +218,8 @@ function buildSandboxMoveExplanation(
   after: SequencePosition,
   rating: MoveRating
 ): string {
+  if (rating.explanation?.trim()) return rating.explanation;
+
   const board = new Chess(before.fen);
   const mover = board.turn();
   const moverName = mover === "w" ? "Weiß" : "Schwarz";
@@ -778,6 +781,18 @@ export default function SandboxPage() {
       }));
       if (requestId !== ratingRequestRef.current) return;
       setMoveRatings([...moveRatings.slice(0, startIndex), ...ratings]);
+      setMoveExplanations((current) => {
+        const next = { ...current };
+        ratings.forEach((rating, index) => {
+          const moveIndex = startIndex + index;
+          if (rating.explanation?.trim()) {
+            next[moveIndex] = rating.explanation;
+          } else {
+            delete next[moveIndex];
+          }
+        });
+        return next;
+      });
       setStatusMessage("Die Züge wurden mit derselben Klassifikation wie in der Partieanalyse bewertet.");
     } catch (error) {
       if (requestId === ratingRequestRef.current && !(error instanceof DOMException && error.name === "AbortError")) {
@@ -799,8 +814,11 @@ export default function SandboxPage() {
 
     setExpandedExplanationIndex(index);
     setExplanationError("");
-    const cached = moveExplanations[index];
-    if (cached) return;
+    const cached = moveExplanations[index] ?? moveRatings[index]?.explanation ?? null;
+    if (cached) {
+      setMoveExplanations((current) => ({ ...current, [index]: cached }));
+      return;
+    }
     if (
       explainingMoveIndex !== null ||
       ratingLoading ||
