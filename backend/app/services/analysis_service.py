@@ -10,6 +10,7 @@ from app.database import SessionLocal
 from app.models import Game, MoveAnalysis, TacticalFinding
 from app.services.move_classification import classify_move as classify_move_with_context
 from app.services.tactical_analyzer import detect_tactical_motifs
+from app.services.move_explanations import build_move_explanation
 from app.services.tactical_verifier import verify_tactical_findings
 from app.services.tactical_advanced import (
     build_previous_capture_context,
@@ -187,6 +188,7 @@ def analyze_game(game_id: int) -> None:
                 mover = board.turn
 
                 fen_before = board.fen()
+                board_before_move = board.copy(stack=False)
 
                 played_san = board.san(move)
                 played_uci = move.uci()
@@ -274,6 +276,148 @@ def analyze_game(game_id: int) -> None:
                 else:
                     loss_cp = 0
 
+                classification = classify_move(
+                    loss_cp,
+                    played_uci,
+                    best_uci,
+                    before_mate_for_mover,
+                    after_mate_for_mover,
+                    before_cp=before_cp,
+                    after_cp=after_cp,
+                    before_fen=fen_before,
+                    mover_is_white=(mover == chess.WHITE),
+                    before_info=before_info,
+                    after_info=after_info,
+                    engine=engine,
+                )
+
+                # Nur kritische Züge erhalten eine längere Nachsuche.
+                # Das spart Rechenzeit bei normalen Zügen und vertieft
+                # gerade die Fehler, deren Erklärung entscheidend ist.
+                needs_critical_search = (
+                    classification in {"mistake", "blunder"}
+                    or (
+                        before_mate_for_mover is not None
+                        and before_mate_for_mover > 0
+                        and (
+                            after_mate_for_mover is None
+                            or after_mate_for_mover <= 0
+                            or after_mate_for_mover > before_mate_for_mover
+                        )
+                    )
+                )
+
+                if needs_critical_search:
+                    try:
+                        critical_seconds = float(
+                            os.getenv("STOCKFISH_CRITICAL_SECONDS", "0.75")
+                        )
+                        critical_seconds = max(0.25, min(2.0, critical_seconds))
+                        critical_limit = chess.engine.Limit(
+                            time=critical_seconds
+                        )
+
+                        deeper_before_info = engine.analyse(
+                            board_before_move,
+                            critical_limit,
+                        )
+                        deeper_after_info = engine.analyse(
+                            board,
+                            critical_limit,
+                        )
+
+                        before_info = deeper_before_info
+                        after_info = deeper_after_info
+
+                        before_cp = score_in_white_cp(before_info)
+                        after_cp = score_in_white_cp(after_info)
+                        before_mate_for_mover = (
+                            before_info["score"].pov(mover).mate()
+                        )
+                        after_mate_for_mover = (
+                            after_info["score"].pov(mover).mate()
+                        )
+                        mate_before_white = (
+                            before_info["score"].pov(chess.WHITE).mate()
+                        )
+                        mate_after_white = (
+                            after_info["score"].pov(chess.WHITE).mate()
+                        )
+
+                        pv = before_info.get("pv", [])
+                        best_move = pv[0] if pv else None
+                        if best_move and best_move in board_before_move.legal_moves:
+                            best_san = board_before_move.san(best_move)
+                            best_uci = best_move.uci()
+                        else:
+                            best_san = None
+                            best_uci = None
+                        pv_san = pv_to_san(board_before_move, pv)
+
+                        opponent_pv = after_info.get("pv", [])
+                        if opponent_pv and opponent_pv[0] in board.legal_moves:
+                            opponent_best_san = board.san(opponent_pv[0])
+                            opponent_best_uci = opponent_pv[0].uci()
+                        else:
+                            opponent_best_san = None
+                            opponent_best_uci = None
+                        opponent_pv_san = pv_to_san(board, opponent_pv)
+
+                        if before_cp is not None and after_cp is not None:
+                            loss_cp = max(
+                                0,
+                                int(
+                                    before_cp - after_cp
+                                    if mover == chess.WHITE
+                                    else after_cp - before_cp
+                                ),
+                            )
+
+                        classification = classify_move(
+                            loss_cp,
+                            played_uci,
+                            best_uci,
+                            before_mate_for_mover,
+                            after_mate_for_mover,
+                            before_cp=before_cp,
+                            after_cp=after_cp,
+                            before_fen=fen_before,
+                            mover_is_white=(mover == chess.WHITE),
+                            before_info=before_info,
+                            after_info=after_info,
+                            engine=engine,
+                        )
+                    except Exception as exc:
+                        # Die Grundanalyse bleibt gültig, wenn eine
+                        # optionale Nachsuche ausnahmsweise scheitert.
+                        print(
+                            f"Vertiefte Analyse für Halbzug {index + 1} "
+                            f"fehlgeschlagen: {exc}"
+                        )
+
+                explanation = build_move_explanation(
+                    classification=classification,
+                    before_fen=fen_before,
+                    move_number=(index // 2) + 1,
+                    mover_is_white=(mover == chess.WHITE),
+                    played_move_uci=played_uci,
+                    played_move_san=played_san,
+                    best_move_san=best_san,
+                    opponent_best_move_san=opponent_best_san,
+                    opponent_pv=opponent_pv,
+                    opponent_pv_san=opponent_pv_san,
+                    before_cp_for_mover=(
+                        before_cp if mover == chess.WHITE
+                        else (-before_cp if before_cp is not None else None)
+                    ),
+                    after_cp_for_mover=(
+                        after_cp if mover == chess.WHITE
+                        else (-after_cp if after_cp is not None else None)
+                    ),
+                    before_mate_for_mover=before_mate_for_mover,
+                    after_mate_for_mover=after_mate_for_mover,
+                )
+
                 candidates = detect_tactical_motifs(
                     fen_after,
                     opponent_best_uci,
@@ -332,20 +476,8 @@ def analyze_game(game_id: int) -> None:
                     evaluation_loss_cp=loss_cp,
                     mate_before_white=mate_before_white,
                     mate_after_white=mate_after_white,
-		    classification=classify_move(
-                        loss_cp,
-                        played_uci,
-                        best_uci,
-                        before_mate_for_mover,
-                        after_mate_for_mover,
-                    before_cp=before_cp,
-                    after_cp=after_cp,
-                    before_fen=fen_before,
-                    mover_is_white=(mover == chess.WHITE),
-                    before_info=before_info,
-                    after_info=after_info,
-                    engine=engine,
-),
+		    classification=classification,
+                    explanation=explanation,
                     depth=before_info.get("depth"),
                     nodes=before_info.get("nodes"),
                     pv_san=pv_san,
