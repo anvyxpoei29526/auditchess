@@ -1159,7 +1159,19 @@ export default function Home() {
     try {
       const response = await fetch(
         `${API}/api/games/${selectedGameId}/reanalyze`,
-        { method: "POST" }
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            limit_mode: analysisLimitMode,
+            seconds: analysisSeconds,
+            depth: analysisDepth,
+            nodes: analysisNodes,
+            multipv: analysisMultiPv,
+          }),
+        }
       );
       const result = await response.json();
 
