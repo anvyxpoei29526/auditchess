@@ -67,6 +67,8 @@ class TacticalVerifierTests(unittest.TestCase):
         )
 
         self.assertEqual(capture["confidence"], "verified")
+        self.assertIn("rechnerisches Materialplus", capture["description"])
+        self.assertIn("Hauptvariante", capture["description"])
 
     def test_truncated_line_remains_uncertain(self):
         findings = detect_tactical_motifs(
@@ -142,7 +144,8 @@ class TacticalVerifierTests(unittest.TestCase):
         )
 
         self.assertEqual(fork["confidence"], "superseded")
-        self.assertIn("gegen den Spieler", fork["description"])
+        self.assertIn("zugunsten des Gegners", fork["description"])
+        self.assertIn("nicht widerlegt", fork["description"])
 
 
 if __name__ == "__main__":
