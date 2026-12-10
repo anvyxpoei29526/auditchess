@@ -797,7 +797,7 @@ def store_chesscom_games(
         if remote_url.startswith("https://www.chess.com/"):
             existing_pgn_game = (
                 db.query(Game)
-                .filter(Game.pgn_text.contains(remote_url))
+                .filter(Game.pgn_text.contains(remote_url, autoescape=True))
                 .first()
             )
 
@@ -840,6 +840,7 @@ def store_chesscom_games(
                         move.uci()
                         for move in remote_match_game.mainline_moves()
                     )
+                    remote_initial_fen = remote_match_game.board().fen()
                     remote_headers = remote_match_game.headers
                     remote_white = (remote_headers.get("White") or "Unknown").casefold()
                     remote_black = (remote_headers.get("Black") or "Unknown").casefold()
@@ -868,7 +869,10 @@ def store_chesscom_games(
                             move.uci()
                             for move in existing_parsed.mainline_moves()
                         )
-                        if existing_signature != remote_signature:
+                        if (
+                            existing_parsed.board().fen() != remote_initial_fen
+                            or existing_signature != remote_signature
+                        ):
                             continue
 
                         fallback_handled = True
