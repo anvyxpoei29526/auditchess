@@ -1257,7 +1257,7 @@ export default function PlayersPage() {
                         </button>
                       )}
                       <Link
-                        href={`/?game_id=${currentPuzzle.game_id}&ply=${currentPuzzle.ply}`}
+                        href={`/?game_id=${currentPuzzle.game_id}&ply=${currentPuzzle.ply}&color=${currentPuzzle.color}`}
                         className="rounded-xl border border-slate-700 px-4 py-2.5 text-sm text-slate-300 transition hover:border-emerald-700 hover:text-emerald-300"
                       >
                         Originalpartie öffnen
@@ -1312,7 +1312,7 @@ export default function PlayersPage() {
                         <span>gegen {example.opponent ?? "Unbekannt"}</span>
                       </div>
                       <Link
-                        href={`/?game_id=${example.game_id}&ply=${example.ply}`}
+                        href={`/?game_id=${example.game_id}&ply=${example.ply}&color=${example.color}`}
                         className="mt-3 inline-flex items-center gap-2 text-xs font-semibold text-sky-300 transition hover:text-sky-200"
                       >
                         Partie an dieser Stelle öffnen
