@@ -280,8 +280,8 @@ def _best_move_gap_cp(
         return None
 
     try:
-        seconds = float(os.getenv("STOCKFISH_SPECIAL_SECONDS", "0.75"))
-        seconds = max(0.35, min(2.0, seconds))
+        seconds = float(os.getenv("STOCKFISH_GREAT_SECONDS", "0.50"))
+        seconds = max(0.30, min(1.5, seconds))
         board = chess.Board(before_fen)
         lines = engine.analyse(
             board,
