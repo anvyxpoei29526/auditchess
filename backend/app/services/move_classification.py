@@ -266,6 +266,58 @@ def _is_missed_material_gain(
     )
 
 
+def _best_move_gap_cp(
+    *,
+    before_fen: str | None,
+    played_move: str,
+    engine,
+) -> int | None:
+    """
+    Prüft mit einer vertieften MultiPV-Suche, wie deutlich der Zug
+    gegenüber der zweitbesten unterschiedlichen Fortsetzung herausragt.
+    """
+    if not before_fen or not engine:
+        return None
+
+    try:
+        seconds = float(os.getenv("STOCKFISH_SPECIAL_SECONDS", "0.75"))
+        seconds = max(0.35, min(2.0, seconds))
+        board = chess.Board(before_fen)
+        lines = engine.analyse(
+            board,
+            chess.engine.Limit(time=seconds),
+            multipv=3,
+        )
+
+        if not isinstance(lines, list) or len(lines) < 2:
+            return None
+
+        first_pv = lines[0].get("pv") or []
+        second_pv = lines[1].get("pv") or []
+        if (
+            not first_pv
+            or not second_pv
+            or first_pv[0].uci() != played_move
+            or first_pv[0] == second_pv[0]
+        ):
+            return None
+
+        first_score = lines[0].get("score")
+        second_score = lines[1].get("score")
+        if first_score is None or second_score is None:
+            return None
+
+        first_cp = first_score.pov(board.turn).score(mate_score=100000)
+        second_cp = second_score.pov(board.turn).score(mate_score=100000)
+        if first_cp is None or second_cp is None or first_cp <= second_cp:
+            return None
+
+        return first_cp - second_cp
+
+    except Exception:
+        return None
+
+
 def _is_brilliant_sacrifice(
     *,
     loss_cp: int,
@@ -275,6 +327,7 @@ def _is_brilliant_sacrifice(
     before_cp_for_mover: int | None,
     after_cp_for_mover: int | None,
     after_info: dict | None,
+    best_move_gap_cp: int | None,
 ) -> bool:
     """
     Sehr strenge Brilliant-Heuristik:
@@ -285,14 +338,20 @@ def _is_brilliant_sacrifice(
     if not before_fen or not after_info or not best_move:
         return False
 
-    if played_move != best_move or loss_cp > 15:
+    if (
+        played_move != best_move
+        or loss_cp > 25
+        or best_move_gap_cp is None
+        or best_move_gap_cp < 150
+    ):
         return False
 
     if before_cp_for_mover is None or after_cp_for_mover is None:
         return False
 
-    # Ausgeglichene oder leicht ungünstige Stellungen bevorzugen.
-    if abs(before_cp_for_mover) > 200 or after_cp_for_mover < -25:
+    # Der Zug muß in einer ungefähr ausgeglichenen Stellung erfolgen
+    # und die Engine-Bewertung trotz des materiellen Opfers bewahren.
+    if abs(before_cp_for_mover) > 200 or after_cp_for_mover < -100:
         return False
 
     try:
@@ -358,70 +417,26 @@ def _is_great_move(
     *,
     played_move: str,
     best_move: str | None,
-    before_fen: str | None,
     before_cp_for_mover: int | None,
-    engine,
+    best_move_gap_cp: int | None,
 ) -> bool:
     """
     Great wird nur vergeben, wenn der gespielte Bestzug gegenüber
     der zweitbesten Engine-Fortsetzung deutlich herausragt.
     """
-    if not engine or not before_fen or not best_move:
-        return False
-
-    if played_move != best_move:
+    if played_move != best_move or best_move_gap_cp is None:
         return False
 
     if before_cp_for_mover is None:
         return False
 
-    # Bereits völlig entschiedene Stellungen ausschließen.
-    if abs(before_cp_for_mover) > 250:
+    # Great ist einer wirklichen Ausnahmestellung vorbehalten.
+    if abs(before_cp_for_mover) > 200:
         return False
 
-    try:
-        seconds = float(
-            os.getenv("STOCKFISH_GREAT_SECONDS", "0.20")
-        )
-        seconds = max(0.10, min(0.5, seconds))
-
-        board = chess.Board(before_fen)
-
-        lines = engine.analyse(
-            board,
-            chess.engine.Limit(time=seconds),
-            multipv=2,
-        )
-
-        if not isinstance(lines, list) or len(lines) < 2:
-            return False
-
-        first_pv = lines[0].get("pv") or []
-
-        if not first_pv or first_pv[0].uci() != played_move:
-            return False
-
-        first_score = lines[0].get("score")
-        second_score = lines[1].get("score")
-
-        if first_score is None or second_score is None:
-            return False
-
-        first_cp = first_score.pov(board.turn).score(
-            mate_score=100000
-        )
-        second_cp = second_score.pov(board.turn).score(
-            mate_score=100000
-        )
-
-        if first_cp is None or second_cp is None:
-            return False
-
-        # Eine klare Trennung zwischen bestem und zweitbestem Zug.
-        return first_cp - second_cp >= 250
-
-    except Exception:
-        return False
+    # Der Zug muß um mindestens drei Bauernwerte besser sein als
+    # die zweitbeste, unterschiedliche Fortsetzung.
+    return best_move_gap_cp >= 300
 
 
 def classify_move(
@@ -460,6 +475,15 @@ def classify_move(
 
     before_pov = _signed_cp(before_cp, mover_is_white)
     after_pov = _signed_cp(after_cp, mover_is_white)
+    best_move_gap_cp = (
+        _best_move_gap_cp(
+            before_fen=before_fen,
+            played_move=played_move,
+            engine=engine,
+        )
+        if is_best
+        else None
+    )
 
     # 2. Besondere Auszeichnungen vor der normalen Bestzug-Einstufung.
     if _is_brilliant_sacrifice(
@@ -470,15 +494,15 @@ def classify_move(
         before_cp_for_mover=before_pov,
         after_cp_for_mover=after_pov,
         after_info=after_info,
+        best_move_gap_cp=best_move_gap_cp,
     ):
         return "brilliant"
 
     if _is_great_move(
         played_move=played_move,
         best_move=best_move,
-        before_fen=before_fen,
         before_cp_for_mover=before_pov,
-        engine=engine,
+        best_move_gap_cp=best_move_gap_cp,
     ):
         return "great"
 
@@ -530,19 +554,18 @@ def classify_move(
         if probability_loss <= 10.0:
             return "inaccuracy"
 
-        if probability_loss <= 20.0:
+        if probability_loss <= 25.0:
             return "mistake"
 
-        # Ein großer Bewertungsverlust allein genügt nicht für einen
-        # Blunder: ohne konkret nachgewiesenen Materialverlust bleibt
-        # die Einstufung höchstens "mistake". Mattfälle wurden oben
-        # bereits gesondert behandelt.
+        # Ein Patzer erfordert neben einem erheblichen Verlust an
+        # Gewinnwahrscheinlichkeit auch einen konkreten Verlust von
+        # mindestens zwei Bauernwerten in der besten gegnerischen Folge.
         material_delta = _pv_material_delta(
             before_fen,
             played_move,
             after_info,
         )
-        if material_delta is None or material_delta > -100:
+        if material_delta is None or material_delta > -200:
             return "mistake"
 
         return "blunder"
@@ -565,7 +588,7 @@ def classify_move(
         played_move,
         after_info,
     )
-    if material_delta is not None and material_delta <= -100:
+    if material_delta is not None and material_delta <= -200:
         return "blunder"
 
     return "mistake"
