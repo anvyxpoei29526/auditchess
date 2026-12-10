@@ -328,6 +328,102 @@ def _best_move_gap_cp(
         return None
 
 
+def _is_recapture_move(
+    *,
+    before_fen: str | None,
+    played_move: str,
+    previous_capture_context: dict | None,
+) -> bool:
+    """Ein Zug ist eine Rücknahme, wenn er den zuletzt schlagenden Stein nimmt."""
+    if not before_fen or not isinstance(previous_capture_context, dict):
+        return False
+
+    try:
+        board = chess.Board(before_fen)
+        move = chess.Move.from_uci(played_move)
+        if move not in board.legal_moves or not board.is_capture(move):
+            return False
+
+        capturer_square = previous_capture_context.get("capturer_square")
+        return capturer_square is not None and move.to_square == int(capturer_square)
+    except (ValueError, TypeError):
+        return False
+
+
+def _is_immediately_recaptured(
+    *,
+    before_fen: str | None,
+    played_move: str,
+    after_info: dict | None,
+) -> bool:
+    """Erkennt einen Zug, dessen gezogener Stein direkt zurückgeschlagen wird."""
+    if not before_fen or not isinstance(after_info, dict):
+        return False
+
+    try:
+        board = chess.Board(before_fen)
+        mover = board.turn
+        move = chess.Move.from_uci(played_move)
+        if move not in board.legal_moves:
+            return False
+
+        board.push(move)
+        moved_piece = board.piece_at(move.to_square)
+        pv = list(after_info.get("pv") or [])
+        if (
+            moved_piece is None
+            or moved_piece.color != mover
+            or not pv
+        ):
+            return False
+
+        reply = pv[0]
+        return (
+            reply in board.legal_moves
+            and board.is_capture(reply)
+            and reply.to_square == move.to_square
+        )
+    except (ValueError, TypeError, IndexError):
+        return False
+
+
+def _has_delayed_material_gain(
+    before_fen: str | None,
+    pv: list[chess.Move] | None,
+    *,
+    minimum_plies: int = 10,
+    minimum_gain_cp: int = 100,
+    max_plies: int = 16,
+) -> bool:
+    """
+    Prüft, ob die Hauptvariante erst nach mehreren Zügen einen
+    nachweisbaren Materialgewinn aus Sicht des zuerst ziehenden Spielers zeigt.
+    """
+    if not before_fen or not pv or len(pv) < minimum_plies:
+        return False
+
+    try:
+        board = chess.Board(before_fen)
+        mover = board.turn
+        starting_balance = _material_balance(board, mover)
+
+        for index, move in enumerate(pv[:max_plies]):
+            if move not in board.legal_moves:
+                return False
+
+            board.push(move)
+            if (
+                index + 1 >= minimum_plies
+                and _material_balance(board, mover) - starting_balance
+                >= minimum_gain_cp
+            ):
+                return True
+
+        return False
+    except (ValueError, TypeError, IndexError):
+        return False
+
+
 def _is_brilliant_sacrifice(
     *,
     loss_cp: int,
@@ -337,22 +433,24 @@ def _is_brilliant_sacrifice(
     before_cp_for_mover: int | None,
     after_cp_for_mover: int | None,
     after_info: dict | None,
+    before_info: dict | None,
     best_move_gap_cp: int | None,
+    after_mate_for_mover: int | None,
 ) -> bool:
     """
-    Sehr strenge Brilliant-Heuristik:
-    Der Zug muss exakt der Bestzug sein, eine wertvolle Figur opfern,
-    vom Gegner in der Hauptvariante angenommen werden und trotz eines
-    nachweisbaren Materialdefizits ausreichende Kompensation behalten.
+    Brilliant verlangt einen sehr schwer zu findenden Bestzug, bei dem
+    eine wertvolle Figur tatsächlich geopfert und der taktische Ertrag
+    erst in einer längeren Hauptvariante sichtbar wird.
     """
-    if not before_fen or not after_info or not best_move:
-        return False
-
     if (
-        played_move != best_move
+        not before_fen
+        or not isinstance(after_info, dict)
+        or not isinstance(before_info, dict)
+        or not best_move
+        or played_move != best_move
         or loss_cp > 25
         or best_move_gap_cp is None
-        or best_move_gap_cp < 150
+        or best_move_gap_cp < 300
     ):
         return False
 
@@ -360,8 +458,15 @@ def _is_brilliant_sacrifice(
         return False
 
     # Der Zug muß in einer ungefähr ausgeglichenen Stellung erfolgen
-    # und die Engine-Bewertung trotz des materiellen Opfers bewahren.
+    # und die Engine-Bewertung trotz des Opfers bewahren.
     if abs(before_cp_for_mover) > 200 or after_cp_for_mover < -100:
+        return False
+
+    best_line = list(before_info.get("pv") or [])
+    if (
+        len(best_line) < 10
+        or best_line[0].uci() != played_move
+    ):
         return False
 
     try:
@@ -386,14 +491,14 @@ def _is_brilliant_sacrifice(
 
         target_square = move.to_square
         board.push(move)
-        pv = list(after_info.get("pv") or [])
-        if len(pv) < 4:
+        pv_after_move = list(after_info.get("pv") or [])
+        if len(pv_after_move) < 4:
             return False
 
         captured_sacrifice = False
         applied_plies = 0
 
-        for ply_index, reply in enumerate(pv[:12]):
+        for ply_index, reply in enumerate(pv_after_move[:16]):
             if reply not in board.legal_moves:
                 break
 
@@ -409,15 +514,25 @@ def _is_brilliant_sacrifice(
             board.push(reply)
             applied_plies += 1
 
-        if not captured_sacrifice or applied_plies < 4:
+        if not captured_sacrifice or applied_plies < 9:
             return False
 
-        material_delta = _pv_material_delta(
+        # Der Preis des Opfers muß durch einen erst nach mindestens fünf
+        # vollen Zügen belegbaren Materialgewinn oder ein erzwungenes Matt
+        # gerechtfertigt sein.
+        delayed_gain = _has_delayed_material_gain(
             before_fen,
-            played_move,
-            after_info,
+            best_line,
+            minimum_plies=10,
+            minimum_gain_cp=100,
+            max_plies=16,
         )
-        return material_delta is not None and material_delta <= -200
+        delayed_mate = (
+            after_mate_for_mover is not None
+            and after_mate_for_mover > 0
+            and len(pv_after_move) >= 9
+        )
+        return delayed_gain or delayed_mate
 
     except (ValueError, TypeError):
         return False
@@ -429,24 +544,71 @@ def _is_great_move(
     best_move: str | None,
     before_cp_for_mover: int | None,
     best_move_gap_cp: int | None,
+    before_fen: str | None,
+    before_info: dict | None,
+    after_info: dict | None,
+    previous_capture_context: dict | None,
 ) -> bool:
     """
-    Great wird nur vergeben, wenn der gespielte Bestzug gegenüber
-    der zweitbesten Engine-Fortsetzung deutlich herausragt.
+    Great ist ein schwer zu findender Bestzug, nicht bloß ein Zug mit
+    großem Engine-Abstand. Einfache Rücknahmen und sofort zurückgeschlagene
+    Figuren werden ausdrücklich nicht ausgezeichnet.
     """
-    if played_move != best_move or best_move_gap_cp is None:
+    if (
+        played_move != best_move
+        or best_move_gap_cp is None
+        or best_move_gap_cp < 200
+        or before_cp_for_mover is None
+        or not before_fen
+    ):
         return False
 
-    if before_cp_for_mover is None:
-        return False
-
-    # Great ist einer wirklichen Ausnahmestellung vorbehalten.
+    # Große Vorteile und verlorene Stellungen sollen keine Great-Auszeichnung
+    # für einen bloß eindeutigen Zug erzeugen.
     if abs(before_cp_for_mover) > 200:
         return False
 
-    # Der Zug muß um mindestens drei Bauernwerte besser sein als
-    # die zweitbeste, unterschiedliche Fortsetzung.
-    return best_move_gap_cp >= 300
+    if _is_recapture_move(
+        before_fen=before_fen,
+        played_move=played_move,
+        previous_capture_context=previous_capture_context,
+    ):
+        return False
+
+    if _is_immediately_recaptured(
+        before_fen=before_fen,
+        played_move=played_move,
+        after_info=after_info,
+    ):
+        return False
+
+    try:
+        board = chess.Board(before_fen)
+        move = chess.Move.from_uci(played_move)
+        if move not in board.legal_moves or board.is_check():
+            return False
+
+        # Eine ruhige, deutlich beste Entscheidung in einer Stellung mit
+        # vielen vernünftigen Kandidaten ist ein belastbares Schwierigkeits-
+        # signal. Bei Schlagzügen muß die Hauptvariante einen späteren
+        # Materialgewinn belegen; einfache Sofortgewinne genügen nicht.
+        if not board.is_capture(move) and not board.gives_check(move):
+            return board.legal_moves.count() >= 12
+
+        best_line = (
+            list(before_info.get("pv") or [])
+            if isinstance(before_info, dict)
+            else []
+        )
+        return _has_delayed_material_gain(
+            before_fen,
+            best_line,
+            minimum_plies=10,
+            minimum_gain_cp=100,
+            max_plies=16,
+        )
+    except (ValueError, TypeError):
+        return False
 
 
 def classify_move(
@@ -466,6 +628,8 @@ def classify_move(
     book_dir: str | Path | None = None,
     special_search_limit: chess.engine.Limit | None = None,
     special_multipv: int = 3,
+    previous_capture_context: dict | None = None,
+    after_mate_for_mover: int | None = None,
 ) -> str:
     """
     AuditChess-Klassifikation.
@@ -513,7 +677,9 @@ def classify_move(
         before_cp_for_mover=before_pov,
         after_cp_for_mover=after_pov,
         after_info=after_info,
+        before_info=before_info,
         best_move_gap_cp=best_move_gap_cp,
+        after_mate_for_mover=after_mate_for_mover,
     ):
         return "brilliant"
 
@@ -522,6 +688,10 @@ def classify_move(
         best_move=best_move,
         before_cp_for_mover=before_pov,
         best_move_gap_cp=best_move_gap_cp,
+        before_fen=before_fen,
+        before_info=before_info,
+        after_info=after_info,
+        previous_capture_context=previous_capture_context,
     ):
         return "great"
 
