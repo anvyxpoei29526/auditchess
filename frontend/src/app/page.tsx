@@ -2062,37 +2062,6 @@ export default function Home() {
                                           : "left-1/2 top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 bg-emerald-500/70 shadow"
                                       }`}
                                     />
-                           {pendingPromotion && (
-                             <div className="mt-3 rounded-xl border border-emerald-800/70 bg-emerald-950/30 p-3">
-                               <p className="text-sm font-semibold text-emerald-200">
-                                 Wähle die Umwandlungsfigur
-                               </p>
-                               <div className="mt-2 grid grid-cols-4 gap-2">
-                                 {([
-                                   ["q", "Dame"],
-                                   ["r", "Turm"],
-                                   ["b", "Läufer"],
-                                   ["n", "Springer"],
-                                 ] as const).map(([promotion, label]) => (
-                                   <button
-                                     key={promotion}
-                                     type="button"
-                                     onClick={() => completePromotion(promotion)}
-                                     className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-2 text-sm text-slate-200 transition hover:border-emerald-500 hover:text-emerald-200"
-                                   >
-                                     {label}
-                                   </button>
-                                 ))}
-                               </div>
-                               <button
-                                 type="button"
-                                 onClick={() => setPendingPromotion(null)}
-                                 className="mt-2 text-xs text-slate-500 transition hover:text-slate-300"
-                               >
-                                 Abbrechen
-                               </button>
-                             </div>
-                           )}
                                   )}
 
                                   {square === lastMoveMarkerSquare &&
@@ -2112,6 +2081,37 @@ export default function Home() {
                               ),
                             }}
                           />
+                          {pendingPromotion && (
+                          <div className="mt-3 rounded-xl border border-emerald-800/70 bg-emerald-950/30 p-3">
+                          <p className="text-sm font-semibold text-emerald-200">
+                          Wähle die Umwandlungsfigur
+                          </p>
+                          <div className="mt-2 grid grid-cols-4 gap-2">
+                          {([
+                          ["q", "Dame"],
+                          ["r", "Turm"],
+                          ["b", "Läufer"],
+                          ["n", "Springer"],
+                          ] as const).map(([promotion, label]) => (
+                          <button
+                          key={promotion}
+                          type="button"
+                          onClick={() => completePromotion(promotion)}
+                          className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-2 text-sm text-slate-200 transition hover:border-emerald-500 hover:text-emerald-200"
+                          >
+                          {label}
+                          </button>
+                          ))}
+                          </div>
+                          <button
+                          type="button"
+                          onClick={() => setPendingPromotion(null)}
+                          className="mt-2 text-xs text-slate-500 transition hover:text-slate-300"
+                          >
+                          Abbrechen
+                          </button>
+                          </div>
+                          )}
                         </div>
                       </div>
 
