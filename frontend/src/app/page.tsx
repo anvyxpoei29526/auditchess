@@ -737,7 +737,7 @@ export default function Home() {
     const requestedPly = Number(params.get("ply"));
     deepLinkPlyRef.current =
       Number.isSafeInteger(requestedPly) && requestedPly > 0
-        ? requestedPly - 1
+        ? requestedPly
         : 0;
     setSelectedGame(null);
     setShowGameOverview(true);
