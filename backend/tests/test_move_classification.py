@@ -22,8 +22,8 @@ class FakeScore:
 
 
 class FakeEngine:
-    def analyse(self, board, limit, multipv=None):
-        return [
+    def __init__(self, lines=None):
+        self.lines = lines or [
             {
                 "pv": [chess.Move.from_uci("h1h2")],
                 "score": FakeScore(200),
@@ -33,6 +33,9 @@ class FakeEngine:
                 "score": FakeScore(-100),
             },
         ]
+
+    def analyse(self, board, limit, multipv=None):
+        return self.lines
 
 
 class MoveClassificationTests(unittest.TestCase):
@@ -205,6 +208,29 @@ class MoveClassificationTests(unittest.TestCase):
 
         self.assertEqual(result, "miss")
 
+    def test_single_pawn_loss_is_not_enough_for_blunder(self):
+        fen = "r6k/8/8/8/8/8/P7/4K2R w - - 0 1"
+
+        result = classify_move(
+            loss_cp=300,
+            played_move="a2a3",
+            best_move="h1h2",
+            before_cp=0,
+            after_cp=-300,
+            before_fen=fen,
+            after_info={
+                "pv": [
+                    chess.Move.from_uci("a8a3"),
+                    chess.Move.from_uci("e1f2"),
+                    chess.Move.from_uci("h8g7"),
+                    chess.Move.from_uci("f2e3"),
+                ]
+            },
+            book_dir=self.book_dir,
+        )
+
+        self.assertEqual(result, "mistake")
+
     def test_material_loss_in_engine_line_confirms_blunder(self):
         fen = "7r/4k3/8/8/8/8/P7/4K2R w - - 0 1"
 
@@ -240,16 +266,49 @@ class MoveClassificationTests(unittest.TestCase):
             before_fen=fen,
             after_info={
                 "pv": [
-                chess.Move.from_uci("d8d5"),
-                chess.Move.from_uci("e1f2"),
-                chess.Move.from_uci("e8f7"),
-                chess.Move.from_uci("f2g3"),
-            ]
+                    chess.Move.from_uci("d8d5"),
+                    chess.Move.from_uci("e1f2"),
+                    chess.Move.from_uci("e8f7"),
+                    chess.Move.from_uci("f2g3"),
+                ]
             },
+            engine=FakeEngine([
+                {
+                    "pv": [chess.Move.from_uci("c3d5")],
+                    "score": FakeScore(200),
+                },
+                {
+                    "pv": [chess.Move.from_uci("e1f2")],
+                    "score": FakeScore(-100),
+                },
+            ]),
             book_dir=self.book_dir,
         )
 
         self.assertEqual(result, "brilliant")
+
+    def test_brilliant_requires_a_confirmed_unique_best_move(self):
+        fen = "3rk3/8/8/8/8/2N5/8/4K3 w - - 0 1"
+
+        result = classify_move(
+            loss_cp=0,
+            played_move="c3d5",
+            best_move="c3d5",
+            before_cp=0,
+            after_cp=0,
+            before_fen=fen,
+            after_info={
+                "pv": [
+                    chess.Move.from_uci("d8d5"),
+                    chess.Move.from_uci("e1f2"),
+                    chess.Move.from_uci("e8f7"),
+                    chess.Move.from_uci("f2g3"),
+                ]
+            },
+            book_dir=self.book_dir,
+        )
+
+        self.assertEqual(result, "best")
 
     def test_unique_best_move_is_great(self):
         fen = "4k3/8/8/8/8/8/8/4K2R w - - 0 1"
@@ -265,6 +324,31 @@ class MoveClassificationTests(unittest.TestCase):
         )
 
         self.assertEqual(result, "great")
+
+    def test_great_requires_a_gap_of_at_least_three_pawns(self):
+        fen = "4k3/8/8/8/8/8/8/4K2R w - - 0 1"
+        engine = FakeEngine([
+            {
+                "pv": [chess.Move.from_uci("h1h2")],
+                "score": FakeScore(200),
+            },
+            {
+                "pv": [chess.Move.from_uci("e1d1")],
+                "score": FakeScore(0),
+            },
+        ])
+
+        result = classify_move(
+            loss_cp=0,
+            played_move="h1h2",
+            best_move="h1h2",
+            before_cp=0,
+            before_fen=fen,
+            engine=engine,
+            book_dir=self.book_dir,
+        )
+
+        self.assertEqual(result, "best")
 
     def test_missed_mate_is_preserved(self):
         result = classify_move(
