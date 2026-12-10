@@ -1542,12 +1542,8 @@ def reanalyze_game(
             detail=f"Analysewarteschlange nicht erreichbar: {exc}",
         ) from exc
 
-    old_job_id = game.analysis_job_id
-    new_job_id = uuid.uuid4().hex
-
-    # Zuerst wird der neue Auftrag als maßgeblich markiert. Der bisherige
-    # Worker erkennt diese Kennung und darf danach keine Ergebnisse mehr
-    # für diese Partie schreiben.
+    # Den bisherigen Auftrag erst unter Zeilensperre lesen, damit ein
+    # zweiter Neustart keine zwischenzeitlich erneuerte Job-Kennung übersieht.
     queued_game = (
         db.query(Game)
         .filter(Game.id == game_id)
@@ -1560,6 +1556,12 @@ def reanalyze_game(
             detail="Partie nicht gefunden.",
         )
 
+    old_job_id = queued_game.analysis_job_id
+    new_job_id = uuid.uuid4().hex
+
+    # Zuerst wird der neue Auftrag als maßgeblich markiert. Der bisherige
+    # Worker erkennt diese Kennung und darf danach keine Ergebnisse mehr
+    # für diese Partie schreiben.
     queued_game.status = "queued"
     queued_game.progress_plies = 0
     queued_game.analysis_error = None
