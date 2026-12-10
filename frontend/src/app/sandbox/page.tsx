@@ -464,6 +464,10 @@ export default function SandboxPage() {
   }
 
   function recordPosition(nextChess: Chess, san: string) {
+    ratingRequestRef.current += 1;
+    ratingAbortRef.current?.abort();
+    ratingAbortRef.current = null;
+    setRatingLoading(false);
     const nextFen = nextChess.fen();
     setGameFen(nextFen);
     setFenDraft(nextFen);
