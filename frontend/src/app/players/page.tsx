@@ -116,6 +116,36 @@ type PlayerIntelligence = {
     excellent_moves: number;
     miss_moves: number;
   }[];
+  weakness_report: {
+    data_quality: "belastbar" | "vorläufig" | "gering";
+    data_quality_label: string;
+    completed_games: number;
+    quality_moves: number;
+    summary: string;
+    weaknesses: {
+      key: string;
+      title: string;
+      level: "hoch" | "mittel" | "beobachten";
+      evidence_count: number;
+      error_rate_percent: number;
+      summary: string;
+      recommendation: string;
+    }[];
+  };
+  training_plan: {
+    period_days: number;
+    weekly_puzzle_target: number;
+    focus: string;
+    focus_detail: string;
+    tasks: {
+      id: string;
+      title: string;
+      frequency: string;
+      target: string;
+      description: string;
+      minutes: number;
+    }[];
+  };
   notes: string[];
 };
 
@@ -1127,6 +1157,146 @@ export default function PlayersPage() {
               />
             </section>
 
+            <section className="grid gap-4 xl:grid-cols-2">
+              <div className="rounded-3xl border border-slate-800/90 bg-[#111b2b] p-6 shadow-xl shadow-black/20">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-semibold tracking-[0.18em] text-amber-300">
+                      PERSÖNLICHER SCHWÄCHENBERICHT
+                    </div>
+                    <h3 className="mt-2 text-xl font-semibold text-white">
+                      Daran solltest Du arbeiten
+                    </h3>
+                  </div>
+                  <span className="rounded-full border border-slate-700 bg-slate-900 px-3 py-1 text-[11px] text-slate-300">
+                    {report.weakness_report.data_quality_label}
+                  </span>
+                </div>
+                <p className="mt-3 text-xs leading-5 text-slate-500">
+                  {report.weakness_report.summary}
+                </p>
+                {report.weakness_report.weaknesses.length > 0 ? (
+                  <div className="mt-5 space-y-3">
+                    {report.weakness_report.weaknesses.map((weakness, index) => (
+                      <article
+                        key={weakness.key}
+                        className="rounded-2xl border border-slate-800 bg-[#0b1423] p-4"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-800 text-xs font-semibold text-slate-300">
+                              {index + 1}
+                            </span>
+                            <h4 className="truncate text-sm font-semibold text-slate-100">
+                              {weakness.title}
+                            </h4>
+                          </div>
+                          <span className={
+                            weakness.level === "hoch"
+                              ? "rounded-full border border-red-900 bg-red-950/30 px-2.5 py-1 text-[10px] font-semibold text-red-300"
+                              : weakness.level === "mittel"
+                                ? "rounded-full border border-amber-900 bg-amber-950/30 px-2.5 py-1 text-[10px] font-semibold text-amber-300"
+                                : "rounded-full border border-slate-700 bg-slate-900 px-2.5 py-1 text-[10px] font-semibold text-slate-400"
+                          }>
+                            {weakness.level === "hoch"
+                              ? "Starker Schwerpunkt"
+                              : weakness.level === "mittel"
+                                ? "Mittlerer Schwerpunkt"
+                                : "Im Auge behalten"}
+                          </span>
+                        </div>
+                        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-500">
+                          <span>{weakness.evidence_count} belegte Fälle</span>
+                          <span>{formatPercent(weakness.error_rate_percent)} der auswertbaren Züge</span>
+                        </div>
+                        <p className="mt-3 text-sm leading-5 text-slate-300">
+                          {weakness.summary}
+                        </p>
+                        <p className="mt-2 border-l-2 border-emerald-800 pl-3 text-xs leading-5 text-emerald-200/80">
+                          {weakness.recommendation}
+                        </p>
+                      </article>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="mt-5 rounded-xl border border-dashed border-slate-700 p-4 text-sm leading-6 text-slate-400">
+                    Noch keine wiederkehrende Schwäche mit ausreichender Beleglage erkannt.
+                    Spiele weitere Partien und lasse sie vollständig analysieren.
+                  </div>
+                )}
+                {report.weakness_report.data_quality !== "belastbar" && (
+                  <p className="mt-4 text-[11px] leading-5 text-slate-500">
+                    Die Einordnung ist vorläufig. Mit mehr abgeschlossenen und klassifizierten
+                    Partien kann sich die Rangfolge der Schwerpunkte ändern.
+                  </p>
+                )}
+              </div>
+
+              <div className="rounded-3xl border border-emerald-900/50 bg-gradient-to-br from-[#11243a] via-[#0d1a2c] to-[#0b1423] p-6 shadow-xl shadow-black/20">
+                <div className="text-xs font-semibold tracking-[0.18em] text-emerald-300">
+                  DEIN {report.training_plan.period_days}-TAGE-TRAININGSPLAN
+                </div>
+                <h3 className="mt-2 text-xl font-semibold text-white">
+                  Ein klarer Weg zur Verbesserung
+                </h3>
+                <div className="mt-4 rounded-xl border border-emerald-900/60 bg-emerald-950/20 p-4">
+                  <div className="text-[11px] font-semibold tracking-wide text-emerald-300">
+                    DIESER ZEITRAUMS SCHWERPUNKT
+                  </div>
+                  <div className="mt-1 text-lg font-semibold text-white">
+                    {report.training_plan.focus}
+                  </div>
+                  <p className="mt-2 text-sm leading-5 text-slate-300">
+                    {report.training_plan.focus_detail}
+                  </p>
+                </div>
+                <div className="mt-4 space-y-2">
+                  {report.training_plan.tasks.map((task, index) => (
+                    <div
+                      key={task.id}
+                      className="rounded-xl border border-slate-800 bg-[#0b1423]/80 p-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-800 text-xs font-semibold text-slate-300">
+                            {index + 1}
+                          </span>
+                          <h4 className="text-sm font-semibold text-slate-100">
+                            {task.title}
+                          </h4>
+                        </div>
+                        <span className="text-[10px] text-slate-500">
+                          {task.frequency}
+                        </span>
+                      </div>
+                      <div className="mt-2 pl-8 text-xs text-emerald-200">
+                        {task.target} · etwa {task.minutes} Minuten
+                      </div>
+                      <p className="mt-2 pl-8 text-xs leading-5 text-slate-400">
+                        {task.description}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 pt-4">
+                  <div>
+                    <div className="text-2xl font-bold tabular-nums text-white">
+                      {report.training_plan.weekly_puzzle_target}
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      eigene Rätsel als Wochenziel
+                    </div>
+                  </div>
+                  <a
+                    href="#personal-puzzles"
+                    className="rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-500"
+                  >
+                    Zum Taktiktrainer
+                  </a>
+                </div>
+              </div>
+            </section>
+
             <section className="rounded-3xl border border-slate-800/90 bg-gradient-to-br from-[#142238] to-[#0d1728] p-6 shadow-xl shadow-black/20">
               <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
                 <div>
@@ -1345,7 +1515,7 @@ export default function PlayersPage() {
               </div>
             </section>
 
-            <section className="rounded-3xl border border-emerald-900/50 bg-gradient-to-br from-[#11243a] via-[#0d1a2c] to-[#0b1423] p-6 shadow-xl shadow-black/20">
+            <section id="personal-puzzles" className="rounded-3xl border border-emerald-900/50 bg-gradient-to-br from-[#11243a] via-[#0d1a2c] to-[#0b1423] p-6 shadow-xl shadow-black/20">
               <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
                 <div>
                   <div className="text-xs font-semibold tracking-[0.18em] text-emerald-300">
