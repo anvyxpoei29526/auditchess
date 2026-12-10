@@ -591,7 +591,11 @@ def _is_great_move(
         # vielen vernünftigen Kandidaten ist ein belastbares Schwierigkeits-
         # signal. Bei Schlagzügen muß die Hauptvariante einen späteren
         # Materialgewinn belegen; einfache Sofortgewinne genügen nicht.
-        if not board.is_capture(move) and not board.gives_check(move):
+        if (
+            not board.is_capture(move)
+            and not board.gives_check(move)
+            and move.promotion is None
+        ):
             return board.legal_moves.count() >= 12
 
         best_line = (
