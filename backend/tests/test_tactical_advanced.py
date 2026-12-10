@@ -144,7 +144,8 @@ class TacticalAdvancedTests(unittest.TestCase):
 
         self.assertIsNotNone(finding)
         self.assertEqual(finding["confidence"], "confirmed")
-        self.assertIn("Matt für Weiß", finding["description"])
+        self.assertIn("Mattfolge für Weiß", finding["description"])
+        self.assertIn("Hauptvariante:", finding["description"])
 
     def test_engine_mate_score_with_truncated_line_is_verified(self):
         finding = detect_forced_mate_finding(
