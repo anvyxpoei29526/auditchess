@@ -31,6 +31,36 @@ const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 const START_FEN =
   "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
+const TACTICAL_CONFIDENCE_LABELS: Record<
+  string,
+  { label: string; className: string }
+> = {
+  candidate: {
+    label: "Kandidat",
+    className: "border-amber-800 bg-amber-950/40 text-amber-300",
+  },
+  verified: {
+    label: "Durch Hauptvariante gestützt",
+    className: "border-emerald-800 bg-emerald-950/40 text-emerald-300",
+  },
+  confirmed: {
+    label: "Auf dem Brett bestätigt",
+    className: "border-emerald-800 bg-emerald-950/40 text-emerald-300",
+  },
+  refuted: {
+    label: "In der Hauptvariante widerlegt",
+    className: "border-rose-900 bg-rose-950/40 text-rose-300",
+  },
+  uncertain: {
+    label: "Nicht eindeutig",
+    className: "border-slate-700 bg-slate-800/70 text-slate-300",
+  },
+  superseded: {
+    label: "Durch Mattfolge überlagert",
+    className: "border-violet-900 bg-violet-950/40 text-violet-300",
+  },
+};
+
 type Game = {
   id: number;
   white: string;
@@ -2099,18 +2129,30 @@ export default function Home() {
                               key={finding.id}
                               className="rounded-lg border border-slate-700 bg-slate-900 p-2"
                             >
-                              <div className="text-xs font-semibold text-emerald-400">
-                                {{
-                                  check: "Schachgebot",
-                                  fork_candidate: "Gabel-Kandidat",
-                                  absolute_pin: "Absolute Fesselung",
-                                  material_capture_candidate: "Materialschlag",
-                                  skewer_candidate: "Spieß-Kandidat",
-                                  hanging_piece_candidate: "Ungedeckte Figur",
-                                  forced_mate: "Forcierte Mattfolge",
-                                }[finding.motif] ?? finding.motif}
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="text-xs font-semibold text-emerald-400">
+                                  {{
+                                    check: "Schachgebot",
+                                    fork_candidate: "Gabel",
+                                    absolute_pin: "Absolute Fesselung",
+                                    material_capture_candidate: "Materialschlag",
+                                    skewer_candidate: "Spieß",
+                                    hanging_piece_candidate: "Ungedeckte Figur",
+                                    forced_mate: "Forcierte Mattfolge",
+                                    zwischenzug_candidate: "Zwischenzug",
+                                  }[finding.motif] ?? finding.motif}
+                                </div>
+                                <span
+                                  className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                                    TACTICAL_CONFIDENCE_LABELS[finding.confidence]?.className ??
+                                    "border-slate-700 bg-slate-800/70 text-slate-300"
+                                  }`}
+                                >
+                                  {TACTICAL_CONFIDENCE_LABELS[finding.confidence]?.label ??
+                                    "Einordnung offen"}
+                                </span>
                               </div>
-                              <p className="mt-1 text-xs leading-5 text-slate-300">
+                              <p className="mt-2 whitespace-pre-line text-xs leading-5 text-slate-300">
                                 {finding.description}
                               </p>
                               <div className="mt-1 text-[10px] text-slate-500">
