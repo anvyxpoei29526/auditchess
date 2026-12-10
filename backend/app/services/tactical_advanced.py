@@ -165,10 +165,10 @@ def detect_intermezzo_candidate(
             "target_squares": chess.square_name(target_square),
             "confidence": "candidate",
             "description": (
-                f"Der Gegner schlug zuvor mit seiner "
-                f"{capturer_name} auf "
-                f"{chess.square_name(target_square)} eine "
-                f"{captured_name}-Figur. Statt sofort zurückzuschlagen, "
+                f"Der Gegner schlug zuvor mit dem Stein "
+                f"({capturer_name}) auf "
+                f"{chess.square_name(target_square)} eine Figur "
+                f"({captured_name}). Statt sofort zurückzuschlagen, "
                 f"setzt der Spieler mit {played_move_san} ein Schach "
                 "dazwischen. Dieses Schach zwingt den Gegner zunächst "
                 f"zur Antwort {reply_san}; danach kann mit "
