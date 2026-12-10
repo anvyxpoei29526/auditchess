@@ -86,9 +86,36 @@ class AnalysisSettingsTests(unittest.TestCase):
             multipv=3,
         )
 
-        self.assertIs(result, first_line)
+        self.assertEqual(result["score"].value, 125)
+        self.assertEqual(result["_multipv_lines"], [first_line, second_line])
         self.assertIs(engine.last_limit, limit)
         self.assertEqual(engine.last_multipv, 3)
+
+    def test_special_move_check_reuses_requested_multi_pv_lines(self):
+        engine = RecordingEngine([])
+        limit = chess.engine.Limit(depth=29)
+        analysis_lines = [
+            {
+                "pv": [chess.Move.from_uci("h1h2")],
+                "score": FakeScore(250),
+            },
+            {
+                "pv": [chess.Move.from_uci("e1d1")],
+                "score": FakeScore(-100),
+            },
+        ]
+
+        gap = _best_move_gap_cp(
+            before_fen="4k3/8/8/8/8/8/8/4K2R w - - 0 1",
+            played_move="h1h2",
+            engine=engine,
+            search_limit=limit,
+            multipv=2,
+            analysis_lines=analysis_lines,
+        )
+
+        self.assertEqual(gap, 350)
+        self.assertIsNone(engine.last_limit)
 
     def test_special_move_check_uses_selected_limit_and_two_candidates(self):
         engine = RecordingEngine([
