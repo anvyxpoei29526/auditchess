@@ -1241,7 +1241,7 @@ export default function PlayersPage() {
                 </h3>
                 <div className="mt-4 rounded-xl border border-emerald-900/60 bg-emerald-950/20 p-4">
                   <div className="text-[11px] font-semibold tracking-wide text-emerald-300">
-                    DIESER ZEITRAUMS SCHWERPUNKT
+                    SCHWERPUNKT DIESES ZEITRAUMS
                   </div>
                   <div className="mt-1 text-lg font-semibold text-white">
                     {report.training_plan.focus}
