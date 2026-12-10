@@ -1672,8 +1672,10 @@ def analyze_position_sequence(request: PositionSequenceAnalysisRequest):
     from app.services.analysis_service import (
         analyse_primary_line,
         classify_move,
+        pv_to_san,
         score_in_white_cp,
     )
+    from app.services.move_explanations import build_move_explanation
     from app.services.tactical_advanced import build_previous_capture_context
 
     boards = []
@@ -1847,6 +1849,7 @@ def analyze_position_sequence(request: PositionSequenceAnalysisRequest):
                             "evaluation_after_cp": positions[index + 1]["evaluation_cp_white"],
                             "mate_before_white": positions[index]["mate_white"],
                             "mate_after_white": positions[index + 1]["mate_white"],
+                            "explanation": None,
                         })
                         continue
 
@@ -1889,6 +1892,36 @@ def analyze_position_sequence(request: PositionSequenceAnalysisRequest):
                         previous_capture_context=build_previous_capture_context(before_board),
                     )
 
+                    opponent_pv = after_info.get("pv") or []
+                    before_cp_for_mover = (
+                        before_cp if mover == chess.WHITE
+                        else (-before_cp if before_cp is not None else None)
+                    )
+                    after_cp_for_mover = (
+                        after_cp if mover == chess.WHITE
+                        else (-after_cp if after_cp is not None else None)
+                    )
+                    played_san = before_board.san(played)
+                    explanation = build_move_explanation(
+                        classification=classification,
+                        before_fen=before_board.fen(),
+                        after_fen=boards[index + 1].fen(),
+                        move_number=before_board.fullmove_number,
+                        mover_is_white=(mover == chess.WHITE),
+                        played_move_uci=uci,
+                        played_move_san=played_san,
+                        best_move_san=positions[index]["best_move_san"],
+                        opponent_best_move_san=positions[index + 1]["best_move_san"],
+                        opponent_pv=opponent_pv,
+                        opponent_pv_san=pv_to_san(boards[index + 1], opponent_pv),
+                        before_cp_for_mover=before_cp_for_mover,
+                        after_cp_for_mover=after_cp_for_mover,
+                        before_mate_for_mover=before_mate_for_mover,
+                        after_mate_for_mover=after_mate_for_mover,
+                        best_pv=before_pv,
+                        best_pv_san=pv_to_san(before_board, before_pv),
+                    )
+
                     move_ratings.append({
                         "classification": classification,
                         "evaluation_loss_cp": loss_cp,
@@ -1898,6 +1931,7 @@ def analyze_position_sequence(request: PositionSequenceAnalysisRequest):
                         "evaluation_after_cp": after_cp,
                         "mate_before_white": positions[index]["mate_white"],
                         "mate_after_white": positions[index + 1]["mate_white"],
+                        "explanation": explanation,
                     })
 
     except HTTPException:
