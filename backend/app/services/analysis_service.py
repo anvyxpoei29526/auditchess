@@ -406,7 +406,12 @@ def analyze_game(
                     )
                 )
 
-                if needs_critical_search:
+                # Im Tiefen- und Knotemodus wurden beide Stellungen
+                # bereits mit genau derselben Grenze untersucht. Ein zweiter
+                # Aufruf erreicht keine höhere Grenze und verdoppelt nur die
+                # Arbeit. Im Zeitmodus bleibt die Zusatzsuche als bewusst
+                # zusätzliche Denkzeit für kritische Züge erhalten.
+                if needs_critical_search and limit_mode == "time":
                     try:
                         deeper_before_info = analyse_primary_line(
                             engine,
