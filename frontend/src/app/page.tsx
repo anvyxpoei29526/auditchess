@@ -2199,11 +2199,15 @@ export default function Home() {
                             </span>
                           ))}
 
-                        {classifiedGameMoves === 0 && (
+                        {ownGameMoves.length === 0 ? (
                           <span className="text-xs text-slate-500">
-                            Zugklassifikationen stehen noch aus.
+                            Für die gewählte eigene Farbe wurden keine Züge gefunden.
                           </span>
-                        )}
+                        ) : classifiedGameMoves === 0 ? (
+                          <span className="text-xs text-slate-500">
+                            Die eigenen Züge warten noch auf ihre Klassifikation.
+                          </span>
+                        ) : null}
                       </div>
                     </div>
 
