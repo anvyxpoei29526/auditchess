@@ -140,6 +140,7 @@ type PuzzleAttemptResult = {
   correct: boolean;
   revealed?: boolean;
   message?: string;
+  accepted_move_san?: string;
   best_move_san?: string;
   best_line_san?: string | null;
   explanation?: string | null;
@@ -1213,8 +1214,15 @@ export default function PlayersPage() {
                           {puzzleResult.correct ? "AUFGABE GELÖST" : "LÖSUNG"}
                         </div>
                         <div className="mt-2 font-mono text-xl font-bold text-emerald-200">
-                          {movePrefix(currentPuzzle.move_number, currentPuzzle.color)} {puzzleResult.best_move_san}
+                          {movePrefix(currentPuzzle.move_number, currentPuzzle.color)} {puzzleResult.accepted_move_san ?? puzzleResult.best_move_san}
                         </div>
+                        {puzzleResult.accepted_move_san
+                          && puzzleResult.best_move_san
+                          && puzzleResult.accepted_move_san !== puzzleResult.best_move_san && (
+                            <p className="mt-2 text-xs text-slate-400">
+                              Stärkster Engine-Kandidat: <span className="font-mono text-slate-300">{puzzleResult.best_move_san}</span>
+                            </p>
+                          )}
                         {puzzleResult.explanation && (
                           <p className="mt-2 text-sm leading-6 text-slate-300">
                             {puzzleResult.explanation}
