@@ -94,7 +94,7 @@ class MoveExplanationTests(unittest.TestCase):
     def test_capture_explanation_uses_actual_piece_on_square_after_played_move(self):
         # Die schwarze Dame steht auf d7; auf f4 steht ein schwarzer Läufer.
         # Nach ...f5 kann Nxf4 daher nur den Läufer, niemals die Dame schlagen.
-        before_fen = "4k3/3q1p2/8/8/5b2/8/4N3/4K3 b - - 0 7"
+        before_fen = "4kb2/3q1p2/8/8/5b2/8/4N3/4K3 b - - 0 7"
         before_board = chess.Board(before_fen)
         played_move = chess.Move.from_uci("f7f5")
         self.assertIn(played_move, before_board.legal_moves)
