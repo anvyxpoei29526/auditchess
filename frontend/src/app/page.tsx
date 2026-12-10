@@ -2067,6 +2067,25 @@ export default function Home() {
                         {selectedGame.analysis_error ?? "Analyse fehlgeschlagen."}
                       </p>
                     )}
+
+                    {selectedGame.status !== "completed" && (
+                      <div className="mt-4">
+                        <button
+                          type="button"
+                          onClick={() => void handleReanalyzeGame()}
+                          disabled={reanalyzingGame}
+                          className="w-full rounded-lg border border-amber-800 bg-amber-950/30 px-4 py-2.5 text-sm font-semibold text-amber-200 transition hover:border-amber-600 hover:bg-amber-950/50 disabled:cursor-wait disabled:opacity-50"
+                        >
+                          {reanalyzingGame
+                            ? "Analyse wird neu gestartet ..."
+                            : "Analyse neu starten"}
+                        </button>
+                        <p className="mt-2 text-[11px] leading-5 text-slate-500">
+                          Auch bei einer festhängenden Warteschlange oder Analyse.
+                          Der bisherige Auftrag wird abgelöst.
+                        </p>
+                      </div>
+                    )}
                   </div>
 
                   {/* Eigenständige Diagrammkarte – separates Geschwister-Div */}
@@ -2777,12 +2796,14 @@ export default function Home() {
                         <button
                           type="button"
                           onClick={() => void handleReanalyzeGame()}
-                          disabled={reanalyzingGame || selectedGame?.status !== "completed"}
+                          disabled={reanalyzingGame || !selectedGame}
                           className="mt-3 w-full rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-600 disabled:cursor-wait disabled:opacity-50"
                         >
                           {reanalyzingGame
                             ? "Partie wird vollständig neu analysiert ..."
-                            : "Gesamte Partie neu analysieren"}
+                            : selectedGame?.status === "completed"
+                              ? "Gesamte Partie neu analysieren"
+                              : "Analyse neu starten"}
                         </button>
                       </div>
                     </div>
