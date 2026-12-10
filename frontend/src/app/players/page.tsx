@@ -1453,6 +1453,10 @@ export default function PlayersPage() {
                                 />
                               )}
                             </div>
+                          ),
+                        }}
+                      />
+                    </div>
                     {pendingPuzzlePromotion && (
                     <div className="mt-3 rounded-xl border border-emerald-800/70 bg-emerald-950/30 p-3">
                     <p className="text-sm font-semibold text-emerald-200">
@@ -1484,10 +1488,6 @@ export default function PlayersPage() {
                     </button>
                     </div>
                     )}
-                          ),
-                        }}
-                      />
-                    </div>
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
                       <span>Figur anklicken: legale Zielfelder werden markiert; Ziehen geht ebenso.</span>
                       <span>{currentPuzzle.attempts} Versuche · {currentPuzzle.failed_attempts} Fehlversuche</span>
