@@ -670,7 +670,7 @@ export default function PlayersPage() {
       const isPromotion =
         movingPiece?.type === "p"
         && (targetSquare[1] === "1" || targetSquare[1] === "8");
-      if (isPromotion && puzzleContinuation) {
+      if (isPromotion) {
         setPendingPuzzlePromotion({
           from: sourceSquare as Square,
           to: targetSquare as Square,
@@ -680,7 +680,7 @@ export default function PlayersPage() {
       const played = position.move({
         from: sourceSquare as Square,
         to: targetSquare as Square,
-        ...(isPromotion ? { promotion: "q" as const } : {}),
+
       });
       if (!played) return false;
 
@@ -730,7 +730,7 @@ export default function PlayersPage() {
         const isPromotion =
           movingPiece?.type === "p"
           && (clickedSquare[1] === "1" || clickedSquare[1] === "8");
-        if (isPromotion && puzzleContinuation) {
+        if (isPromotion) {
           setPendingPuzzlePromotion({
             from: selectedPuzzleSquare as Square,
             to: clickedSquare,
@@ -742,7 +742,7 @@ export default function PlayersPage() {
         const played = position.move({
           from: selectedPuzzleSquare as Square,
           to: clickedSquare,
-          ...(isPromotion ? { promotion: "q" as const } : {}),
+
         });
 
         if (played) {
