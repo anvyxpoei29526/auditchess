@@ -31,7 +31,7 @@ from rq import Queue
 from sqlalchemy.orm import Session
 
 from app.database import Base, engine, SessionLocal
-from app.models import Game, MoveAnalysis, TacticalFinding
+from app.models import Game, MoveAnalysis, TacticalFinding, PuzzleProgress
 
 from sqlalchemy import text, func
 
@@ -48,6 +48,12 @@ class PositionAnalysisRequest(BaseModel):
 class ChessComImportRequest(BaseModel):
     username: str = Field(min_length=1, max_length=50)
     count: int = Field(default=25, ge=1, le=100)
+
+
+class PuzzleAttemptRequest(BaseModel):
+    player_name: str = Field(min_length=1, max_length=120)
+    move_uci: str | None = Field(default=None, min_length=4, max_length=5)
+    reveal: bool = False
 
 
 
@@ -1563,3 +1569,326 @@ def get_player_intelligence(
         )
 
     return result
+
+
+
+@app.get("/api/players/puzzles")
+def get_player_puzzles(
+    name: str,
+    limit: int = 30,
+    db: Session = Depends(get_db),
+):
+    """
+    Liefert aus eigenen analysierten Partien geeignete Fehlerstellungen.
+    Der Lösungszug wird nicht mitgeliefert; geprüft wird serverseitig.
+    """
+    player_name = (name or "").strip()
+    if not player_name:
+        raise HTTPException(
+            status_code=400,
+            detail="Bitte einen Spielernamen angeben.",
+        )
+
+    player_key = player_name.casefold()
+    limit = max(1, min(limit, 100))
+    from app.services.player_analysis_service import classify_game_phase
+
+    error_types = ("blunder", "missed_mate", "miss", "mistake", "inaccuracy")
+    candidates = (
+        db.query(MoveAnalysis, Game)
+        .join(Game, Game.id == MoveAnalysis.game_id)
+        .filter(
+            Game.status == "completed",
+            MoveAnalysis.classification.in_(error_types),
+            MoveAnalysis.best_move_uci.isnot(None),
+        )
+        .order_by(Game.created_at.desc(), MoveAnalysis.ply.desc())
+        .all()
+    )
+
+    player_candidates = []
+    move_ids = []
+    priority = {
+        "blunder": 0,
+        "missed_mate": 1,
+        "miss": 2,
+        "mistake": 3,
+        "inaccuracy": 4,
+    }
+
+    for move, game in candidates:
+        white_matches = (game.white or "").strip().casefold() == player_key
+        black_matches = (game.black or "").strip().casefold() == player_key
+        if not white_matches and not black_matches:
+            continue
+        if move.color != ("white" if white_matches else "black"):
+            continue
+
+        try:
+            board = chess.Board(move.fen_before)
+            expected = chess.Move.from_uci(move.best_move_uci)
+            played = chess.Move.from_uci(move.uci)
+        except (ValueError, TypeError):
+            continue
+
+        if (
+            not board.is_valid()
+            or board.turn != (chess.WHITE if move.color == "white" else chess.BLACK)
+            or expected not in board.legal_moves
+            or played not in board.legal_moves
+            or expected == played
+            or board.is_game_over()
+        ):
+            continue
+
+        player_candidates.append((move, game, board, priority[move.classification]))
+        move_ids.append(move.id)
+
+    progress_rows = []
+    if move_ids:
+        progress_rows = (
+            db.query(PuzzleProgress)
+            .filter(
+                PuzzleProgress.player_key == player_key,
+                PuzzleProgress.move_analysis_id.in_(move_ids),
+            )
+            .all()
+        )
+    progress_by_move = {
+        item.move_analysis_id: item for item in progress_rows
+    }
+
+    player_candidates.sort(
+        key=lambda item: (
+            bool(progress_by_move.get(item[0].id) and progress_by_move[item[0].id].solved),
+            item[3],
+            -(item[0].evaluation_loss_cp or 0),
+            -(item[1].created_at.timestamp() if item[1].created_at else 0),
+        )
+    )
+
+    solved_count = sum(1 for item in progress_rows if item.solved)
+    total_count = len(player_candidates)
+    puzzles = []
+
+    for move, game, board, _priority in player_candidates[:limit]:
+        progress = progress_by_move.get(move.id)
+        opponent = game.black if move.color == "white" else game.white
+        puzzles.append({
+            "id": move.id,
+            "game_id": game.id,
+            "ply": move.ply,
+            "move_number": move.move_number,
+            "fen": move.fen_before,
+            "color": move.color,
+            "played_move_san": move.san,
+            "classification": move.classification,
+            "phase": classify_game_phase(move.fen_before),
+            "date": game.game_date,
+            "opponent": opponent,
+            "attempts": progress.attempts if progress else 0,
+            "failed_attempts": progress.failed_attempts if progress else 0,
+            "solved": bool(progress and progress.solved),
+        })
+
+    return {
+        "player": player_name,
+        "total": total_count,
+        "solved": solved_count,
+        "remaining": max(0, total_count - solved_count),
+        "puzzles": puzzles,
+    }
+
+
+@app.post("/api/players/puzzles/{move_analysis_id}/attempt")
+def attempt_player_puzzle(
+    move_analysis_id: int,
+    request: PuzzleAttemptRequest,
+    db: Session = Depends(get_db),
+):
+    """Prüft einen Rätselzug mit Stockfish und speichert den Lernfortschritt."""
+    player_name = request.player_name.strip()
+    if not player_name:
+        raise HTTPException(
+            status_code=400,
+            detail="Bitte einen Spielernamen angeben.",
+        )
+
+    player_key = player_name.casefold()
+    row = (
+        db.query(MoveAnalysis, Game)
+        .join(Game, Game.id == MoveAnalysis.game_id)
+        .filter(MoveAnalysis.id == move_analysis_id)
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Rätsel nicht gefunden.")
+
+    move, game = row
+    if (
+        player_key not in {
+            (game.white or "").strip().casefold(),
+            (game.black or "").strip().casefold(),
+        }
+        or move.color != (
+            "white"
+            if (game.white or "").strip().casefold() == player_key
+            else "black"
+        )
+        or game.status != "completed"
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Dieses Rätsel gehört nicht zu diesem Spieler.",
+        )
+
+    try:
+        board = chess.Board(move.fen_before)
+        expected_move = chess.Move.from_uci(move.best_move_uci or "")
+    except (ValueError, TypeError):
+        raise HTTPException(
+            status_code=409,
+            detail="Für diese Stellung liegt keine gültige Lösungsvariante vor.",
+        )
+
+    if (
+        not board.is_valid()
+        or expected_move not in board.legal_moves
+        or board.turn != (chess.WHITE if move.color == "white" else chess.BLACK)
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Die gespeicherte Rätselstellung ist nicht mehr gültig.",
+        )
+
+    expected_san = board.san(expected_move)
+    player_key_for_query = player_name.casefold()
+    progress = (
+        db.query(PuzzleProgress)
+        .filter(
+            PuzzleProgress.player_key == player_key_for_query,
+            PuzzleProgress.move_analysis_id == move_analysis_id,
+        )
+        .first()
+    )
+
+    if request.reveal:
+        return {
+            "correct": False,
+            "revealed": True,
+            "best_move_san": expected_san,
+            "best_line_san": move.pv_san,
+            "explanation": move.explanation,
+            "attempts": progress.attempts if progress else 0,
+            "failed_attempts": progress.failed_attempts if progress else 0,
+            "solved": bool(progress and progress.solved),
+        }
+
+    if not request.move_uci:
+        raise HTTPException(
+            status_code=422,
+            detail="Bitte einen Zug übermitteln.",
+        )
+
+    try:
+        submitted_move = chess.Move.from_uci(request.move_uci)
+    except ValueError:
+        raise HTTPException(
+            status_code=422,
+            detail="Der übermittelte Zug ist keine gültige UCI-Notation.",
+        )
+
+    if submitted_move not in board.legal_moves:
+        return {
+            "correct": False,
+            "message": "Dieser Zug ist in der Stellung nicht legal.",
+            "attempts": progress.attempts if progress else 0,
+            "failed_attempts": progress.failed_attempts if progress else 0,
+            "solved": bool(progress and progress.solved),
+        }
+
+    correct = submitted_move == expected_move
+    if not correct:
+        engine_path = os.getenv("STOCKFISH_PATH", "/usr/local/bin/stockfish")
+        engine_workdir = os.getenv("STOCKFISH_WORKDIR", "/opt/stockfish")
+        threads = max(1, int(os.getenv("STOCKFISH_THREADS", "6")))
+        hash_mb = max(16, int(os.getenv("STOCKFISH_HASH_MB", "256")))
+        puzzle_seconds = float(os.getenv("STOCKFISH_PUZZLE_SECONDS", "0.35"))
+        puzzle_seconds = max(0.1, min(1.5, puzzle_seconds))
+        tolerance_cp = max(0, min(100, int(os.getenv("STOCKFISH_PUZZLE_TOLERANCE_CP", "35")))
+
+        try:
+            with chess.engine.SimpleEngine.popen_uci(
+                engine_path,
+                timeout=15,
+                cwd=engine_workdir,
+            ) as puzzle_engine:
+                configuration = {}
+                if "Threads" in puzzle_engine.options:
+                    configuration["Threads"] = threads
+                if "Hash" in puzzle_engine.options:
+                    configuration["Hash"] = hash_mb
+                if configuration:
+                    puzzle_engine.configure(configuration)
+
+                limit = chess.engine.Limit(time=puzzle_seconds)
+                best_info = puzzle_engine.analyse(board, limit)
+                candidate_info = puzzle_engine.analyse(
+                    board,
+                    limit,
+                    root_moves=[submitted_move],
+                )
+                best_score = best_info["score"].pov(board.turn).score(mate_score=100000)
+                candidate_score = candidate_info["score"].pov(board.turn).score(mate_score=100000)
+                correct = (
+                    best_score is not None
+                    and candidate_score is not None
+                    and candidate_score >= best_score - tolerance_cp
+                )
+        except Exception as exc:
+            print(f"Rätselprüfung für Halbzug {move.ply} fehlgeschlagen: {exc}")
+            raise HTTPException(
+                status_code=503,
+                detail="Die Engine konnte den Zug gerade nicht prüfen. Bitte nochmals versuchen.",
+            ) from exc
+
+    now = datetime.now(timezone.utc)
+    if progress is None:
+        progress = PuzzleProgress(
+            player_key=player_key_for_query,
+            move_analysis_id=move_analysis_id,
+            attempts=0,
+            failed_attempts=0,
+            solved=False,
+        )
+        db.add(progress)
+
+    progress.attempts += 1
+    progress.last_attempt_at = now
+    if correct:
+        progress.solved = True
+        if progress.solved_at is None:
+            progress.solved_at = now
+    else:
+        progress.failed_attempts += 1
+
+    db.commit()
+
+    response = {
+        "correct": correct,
+        "message": (
+            "Richtig. Der Zug wird von der Engine als beste oder gleichwertige Fortsetzung bestätigt."
+            if correct
+            else "Noch nicht. Suche nach einer stärkeren Fortsetzung und versuche es erneut."
+        ),
+        "attempts": progress.attempts,
+        "failed_attempts": progress.failed_attempts,
+        "solved": progress.solved,
+    }
+    if correct:
+        response.update({
+            "best_move_san": expected_san,
+            "best_line_san": move.pv_san,
+            "explanation": move.explanation,
+        })
+    return response
