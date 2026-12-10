@@ -1215,7 +1215,7 @@ export default function Home() {
         bestMoveUci,
         beforeFen: boardFen,
         playedMoveSan: playedMove.san,
-        bestPvSan: positionAnalysis?.pv_san ?? null,
+        bestPvSan: positionAnalysis?.pv_san ?? nextGameMove?.pv_san ?? null,
       });
 
       setAnalysisLastMoveClassification("unclassified");
