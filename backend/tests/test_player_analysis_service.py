@@ -1,8 +1,13 @@
 import unittest
+from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import chess
 
-from app.services.player_analysis_service import classify_game_phase
+from app.services.player_analysis_service import (
+    _game_chronology_timestamp,
+    classify_game_phase,
+)
 
 
 class PlayerAnalysisPhaseTests(unittest.TestCase):
@@ -38,6 +43,35 @@ class PlayerAnalysisPhaseTests(unittest.TestCase):
             classify_game_phase("not a FEN"),
             "middlegame",
         )
+
+
+class GameChronologyTests(unittest.TestCase):
+    def test_chesscom_end_time_takes_precedence_over_pgn_date(self):
+        game = SimpleNamespace(
+            external_end_time=1704067200,
+            game_date="2026.12.31",
+            created_at=datetime(2026, 12, 31, tzinfo=timezone.utc),
+        )
+        self.assertEqual(_game_chronology_timestamp(game), 1704067200.0)
+
+    def test_pgn_date_is_used_when_no_end_time_exists(self):
+        game = SimpleNamespace(
+            external_end_time=None,
+            game_date="2026.01.02",
+            created_at=datetime(2026, 1, 10, tzinfo=timezone.utc),
+        )
+        expected = datetime(2026, 1, 2, tzinfo=timezone.utc).timestamp()
+        self.assertEqual(_game_chronology_timestamp(game), expected)
+
+    def test_import_time_is_fallback_for_missing_pgn_date(self):
+        created_at = datetime(2026, 1, 10, 12, 30)
+        game = SimpleNamespace(
+            external_end_time=None,
+            game_date="????.??.??",
+            created_at=created_at,
+        )
+        expected = created_at.replace(tzinfo=timezone.utc).timestamp()
+        self.assertEqual(_game_chronology_timestamp(game), expected)
 
 
 if __name__ == "__main__":
