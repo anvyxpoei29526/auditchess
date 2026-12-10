@@ -310,7 +310,7 @@ export default function SandboxPage() {
     } catch {
       // Bei gesperrtem Speicher bleibt die Partie bis zum Verlassen der Seite im Arbeitsspeicher.
     }
-  }, [sessionRestored, gameFen, positionHistory, moveHistory, boardOrientation, engineSide, moveRatings, whiteName, blackName]);
+  }, [sessionRestored, gameFen, positionHistory, moveHistory, boardOrientation, engineSide, moveRatings, whiteName, blackName, savedGameId]);
 
   function clearBoardSelection() {
     setSelectedSquare(null);
@@ -531,6 +531,8 @@ export default function SandboxPage() {
     setMoveHistory((current) => current.slice(0, -pliesToUndo));
     setMoveRatings([]);
     setRatingError("");
+    setSavedGameId(null);
+    setSaveError("");
     setAnalysis(null);
     setHint(null);
     setStatusMessage("");
@@ -859,7 +861,7 @@ export default function SandboxPage() {
             <button
               type="button"
               onClick={undoMove}
-              disabled={positionHistory.length <= 1 || editorMode || engineThinking}
+              disabled={positionHistory.length <= 1 || editorMode || engineThinking || ratingLoading || savingGame}
               className="rounded-lg border border-slate-700 px-3 py-2 text-sm text-slate-300 hover:border-slate-500 disabled:opacity-40"
             >
               Zug zurücknehmen
@@ -1362,7 +1364,7 @@ export default function SandboxPage() {
             <button
               type="button"
               onClick={loadFenDraft}
-              disabled={editorMode}
+              disabled={editorMode || ratingLoading || savingGame}
               className="rounded-lg bg-slate-700 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-600 disabled:opacity-40"
             >
               FEN laden
