@@ -313,6 +313,10 @@ export default function PlayersPage() {
   const [puzzleAwaitingEngine, setPuzzleAwaitingEngine] = useState(false);
   const [puzzleContinuationDone, setPuzzleContinuationDone] = useState(false);
   const [lastEngineMove, setLastEngineMove] = useState<string | null>(null);
+  const [pendingPuzzlePromotion, setPendingPuzzlePromotion] = useState<{
+    from: Square;
+    to: Square;
+  } | null>(null);
   const [puzzleStats, setPuzzleStats] = useState({
     total: 0,
     solved: 0,
@@ -382,6 +386,7 @@ export default function PlayersPage() {
       setPuzzleAwaitingEngine(false);
       setPuzzleContinuationDone(false);
       setLastEngineMove(null);
+      setPendingPuzzlePromotion(null);
       setPuzzleStats({ total: 0, solved: 0, remaining: 0 });
       return;
     }
@@ -420,6 +425,7 @@ export default function PlayersPage() {
         setPuzzleAwaitingEngine(false);
         setPuzzleContinuationDone(false);
         setLastEngineMove(null);
+        setPendingPuzzlePromotion(null);
         setPuzzleStats({
           total: data.total ?? loadedPuzzles.length,
           solved: data.solved ?? loadedPuzzles.filter((item) => item.solved).length,
@@ -569,6 +575,7 @@ export default function PlayersPage() {
 
   function undoPuzzleTurn() {
     if (!currentPuzzle || puzzleTurnHistory.length === 0 || puzzleBusy) return;
+    setPendingPuzzlePromotion(null);
     const previousFen = puzzleTurnHistory[puzzleTurnHistory.length - 1];
     const remaining = puzzleTurnHistory.slice(0, -1);
     setPuzzleFen(previousFen);
@@ -589,6 +596,7 @@ export default function PlayersPage() {
 
   function restartPuzzle() {
     if (!currentPuzzle || puzzleBusy) return;
+    setPendingPuzzlePromotion(null);
     setPuzzleFen(currentPuzzle.fen);
     setPuzzleResult(null);
     setPuzzleContinuation(false);
@@ -614,6 +622,28 @@ export default function PlayersPage() {
     }
   }
 
+  function completePuzzlePromotion(promotion: "q" | "r" | "b" | "n") {
+    if (!currentPuzzle || !pendingPuzzlePromotion || puzzleBusy) return;
+
+    try {
+      const pending = pendingPuzzlePromotion;
+      const position = new Chess(puzzleFen || currentPuzzle.fen);
+      const previousFen = position.fen();
+      const played = position.move({
+        from: pending.from,
+        to: pending.to,
+        promotion,
+      });
+      if (!played) return;
+
+      const moveUci = `${played.from}${played.to}${played.promotion ?? ""}`;
+      setPendingPuzzlePromotion(null);
+      playPuzzleMove(moveUci, position.fen(), previousFen);
+    } catch {
+      setPuzzleError("Die Umwandlung konnte nicht ausgeführt werden.");
+    }
+  }
+
   function handlePuzzlePieceDrop({
     sourceSquare,
     targetSquare,
@@ -621,6 +651,7 @@ export default function PlayersPage() {
     if (
       !currentPuzzle
       || !targetSquare
+      || pendingPuzzlePromotion
       || puzzleBusy
       || puzzleAwaitingEngine
       || puzzleContinuationDone
@@ -639,6 +670,13 @@ export default function PlayersPage() {
       const isPromotion =
         movingPiece?.type === "p"
         && (targetSquare[1] === "1" || targetSquare[1] === "8");
+      if (isPromotion && puzzleContinuation) {
+        setPendingPuzzlePromotion({
+          from: sourceSquare as Square,
+          to: targetSquare as Square,
+        });
+        return false;
+      }
       const played = position.move({
         from: sourceSquare as Square,
         to: targetSquare as Square,
@@ -657,6 +695,7 @@ export default function PlayersPage() {
   }
 
   function handlePuzzleSquareClick({ square }: SquareHandlerArgs) {
+    if (pendingPuzzlePromotion) return;
     if (
       !currentPuzzle
       || puzzleBusy
@@ -691,6 +730,15 @@ export default function PlayersPage() {
         const isPromotion =
           movingPiece?.type === "p"
           && (clickedSquare[1] === "1" || clickedSquare[1] === "8");
+        if (isPromotion && puzzleContinuation) {
+          setPendingPuzzlePromotion({
+            from: selectedPuzzleSquare as Square,
+            to: clickedSquare,
+          });
+          setSelectedPuzzleSquare(null);
+          setLegalPuzzleTargets([]);
+          return;
+        }
         const played = position.move({
           from: selectedPuzzleSquare as Square,
           to: clickedSquare,
@@ -761,6 +809,7 @@ export default function PlayersPage() {
 
   function nextPuzzle() {
     if (!puzzles.length) return;
+    setPendingPuzzlePromotion(null);
 
     const nextUnsolved = puzzles.findIndex(
       (item, index) => index > puzzleIndex && !item.solved
@@ -1379,6 +1428,7 @@ export default function PlayersPage() {
                           position: puzzleFen || currentPuzzle.fen,
                           boardOrientation: currentPuzzle.color,
                           allowDragging: !puzzleBusy
+                            && !pendingPuzzlePromotion
                             && !puzzleAwaitingEngine
                             && !puzzleContinuationDone
                             && (puzzleContinuation || (!puzzleResult?.correct && !puzzleResult?.revealed)),
@@ -1403,6 +1453,37 @@ export default function PlayersPage() {
                                 />
                               )}
                             </div>
+                    {pendingPuzzlePromotion && (
+                      <div className="mt-3 rounded-xl border border-emerald-800/70 bg-emerald-950/30 p-3">
+                        <p className="text-sm font-semibold text-emerald-200">
+                          Wähle die Umwandlungsfigur
+                        </p>
+                        <div className="mt-2 grid grid-cols-4 gap-2">
+                          {([
+                            ["q", "Dame"],
+                            ["r", "Turm"],
+                            ["b", "Läufer"],
+                            ["n", "Springer"],
+                          ] as const).map(([promotion, label]) => (
+                            <button
+                              key={promotion}
+                              type="button"
+                              onClick={() => completePuzzlePromotion(promotion)}
+                              className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-2 text-sm text-slate-200 transition hover:border-emerald-500 hover:text-emerald-200"
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setPendingPuzzlePromotion(null)}
+                          className="mt-2 text-xs text-slate-500 transition hover:text-slate-300"
+                        >
+                          Abbrechen
+                        </button>
+                      </div>
+                    )}
                           ),
                         }}
                       />
