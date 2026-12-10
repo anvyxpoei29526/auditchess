@@ -2120,6 +2120,11 @@ export default function Home() {
                             : "Noch keine Zugdaten"}
                         </span>
                       </div>
+                      <p className="mt-1 text-[10px] leading-4 text-slate-500">
+                        Ein Kandidat bezeichnet zunächst ein mögliches Motiv.
+                        Erst die Einordnung der Engine-Hauptvariante zeigt,
+                        ob daraus tatsächlich Material gewonnen wird.
+                      </p>
 
                       {tacticalMove &&
                       tacticalMove.tactical_findings.length > 0 ? (
