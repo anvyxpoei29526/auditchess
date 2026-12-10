@@ -2,6 +2,7 @@ import io
 import json
 import os
 import re
+import uuid
 from datetime import datetime, timezone
 from typing import Literal
 from urllib.error import HTTPError, URLError
@@ -28,6 +29,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from redis import Redis
 from rq import Queue
+from rq.command import send_stop_job_command
 
 from sqlalchemy.orm import Session
 
@@ -1532,12 +1534,6 @@ def reanalyze_game(
             detail="Partie nicht gefunden.",
         )
 
-    if game.status in {"queued", "running"}:
-        raise HTTPException(
-            status_code=409,
-            detail="Diese Partie wird bereits analysiert.",
-        )
-
     try:
         queue = get_queue()
     except Exception as exc:
@@ -1546,20 +1542,49 @@ def reanalyze_game(
             detail=f"Analysewarteschlange nicht erreichbar: {exc}",
         ) from exc
 
-    previous_state = {
-        "status": game.status,
-        "progress_plies": game.progress_plies,
-        "analysis_error": game.analysis_error,
-        "analysis_job_id": game.analysis_job_id,
-    }
+    old_job_id = game.analysis_job_id
+    new_job_id = uuid.uuid4().hex
 
-    # Sichtbarer Wartestatus wird vor dem Einreihen gespeichert, damit
-    # der Worker nicht von einem späteren API-Commit überschrieben wird.
-    game.status = "queued"
-    game.progress_plies = 0
-    game.analysis_error = None
-    game.analysis_job_id = None
+    # Zuerst wird der neue Auftrag als maßgeblich markiert. Der bisherige
+    # Worker erkennt diese Kennung und darf danach keine Ergebnisse mehr
+    # für diese Partie schreiben.
+    queued_game = (
+        db.query(Game)
+        .filter(Game.id == game_id)
+        .with_for_update()
+        .first()
+    )
+    if queued_game is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Partie nicht gefunden.",
+        )
+
+    queued_game.status = "queued"
+    queued_game.progress_plies = 0
+    queued_game.analysis_error = None
+    queued_game.analysis_job_id = new_job_id
     db.commit()
+
+    # Einen alten wartenden Auftrag aus der Warteschlange nehmen oder einen
+    # laufenden RQ-Auftrag ausdrücklich stoppen. Fehlt der alte Auftrag
+    # bereits in Redis, wird der neue dennoch eingereiht.
+    if old_job_id and old_job_id != new_job_id:
+        try:
+            old_job = queue.fetch_job(old_job_id)
+            if old_job is not None:
+                old_status = old_job.get_status(refresh=True)
+                old_status = getattr(old_status, "value", old_status)
+
+                if old_status == "queued":
+                    old_job.cancel()
+                elif old_status == "started":
+                    send_stop_job_command(queue.connection, old_job_id)
+        except Exception as exc:
+            print(
+                f"Alter Analyseauftrag {old_job_id} für Partie "
+                f"{game_id} konnte nicht ausdrücklich beendet werden: {exc}"
+            )
 
     try:
         job = queue.enqueue(
@@ -1570,19 +1595,22 @@ def reanalyze_game(
             request.depth,
             request.nodes,
             request.multipv,
+            job_id=new_job_id,
             job_timeout=3600,
         )
     except Exception as exc:
-        db.rollback()
-        failed_to_queue = db.get(Game, game_id)
+        failed_game = (
+            db.query(Game)
+            .filter(Game.id == game_id)
+            .with_for_update()
+            .first()
+        )
 
-        if failed_to_queue is not None:
-            failed_to_queue.status = previous_state["status"]
-            failed_to_queue.progress_plies = previous_state["progress_plies"]
-            failed_to_queue.analysis_error = (
+        if failed_game is not None and failed_game.analysis_job_id == new_job_id:
+            failed_game.status = "failed"
+            failed_game.analysis_error = (
                 f"Neu-Analyse konnte nicht gestartet werden: {exc}"
             )
-            failed_to_queue.analysis_job_id = previous_state["analysis_job_id"]
             db.commit()
 
         raise HTTPException(
@@ -1590,15 +1618,24 @@ def reanalyze_game(
             detail=f"Die vollständige Neu-Analyse konnte nicht eingereiht werden: {exc}",
         ) from exc
 
-    queued_game = db.get(Game, game_id)
+    queued_game = (
+        db.query(Game)
+        .filter(Game.id == game_id)
+        .with_for_update()
+        .first()
+    )
     if queued_game is None:
         raise HTTPException(
             status_code=404,
             detail="Partie wurde während des Einreihens entfernt.",
         )
 
-    queued_game.analysis_job_id = job.id
-    db.commit()
+    # Der Worker darf bereits gestartet sein und den Status auf running
+    # gesetzt haben. Deshalb hier nur die Auftragskennung bestätigen.
+    if queued_game.analysis_job_id == new_job_id:
+        queued_game.analysis_job_id = job.id
+        db.commit()
+
     db.refresh(queued_game)
 
     return {
@@ -1612,10 +1649,9 @@ def reanalyze_game(
             "multipv": request.multipv,
         },
         "message": (
-            "Die vollständige Partieanalyse wurde mit den aktuell "
-            "eingestellten Stockfish-Werten neu eingereiht. "
-            "Zugbewertungen und taktische Funde werden nach erfolgreichem "
-            "Abschluss vollständig in der Datenbank ersetzt."
+            "Die Partieanalyse wurde neu gestartet. Ein zuvor festhängender "
+            "Auftrag wird abgelöst; nur der neue Auftrag darf Ergebnisse "
+            "speichern. Die eingestellten Stockfish-Werte bleiben erhalten."
         ),
     }
 
