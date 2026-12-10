@@ -739,6 +739,10 @@ export default function Home() {
       Number.isSafeInteger(requestedPly) && requestedPly > 0
         ? requestedPly
         : 0;
+    const requestedColor = params.get("color");
+    if (requestedColor === "white" || requestedColor === "black") {
+      setManualPlayerColor(requestedColor);
+    }
     setSelectedGame(null);
     setShowGameOverview(true);
     setSelectedGameId(requestedGameId);
