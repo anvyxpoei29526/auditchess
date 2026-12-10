@@ -35,6 +35,8 @@ def classify_move(
     before_info: dict | None = None,
     after_info: dict | None = None,
     engine=None,
+    special_search_limit: chess.engine.Limit | None = None,
+    special_multipv: int = 3,
 ) -> str:
     return classify_move_with_context(
         loss_cp=loss_cp,
@@ -49,6 +51,8 @@ def classify_move(
         before_info=before_info,
         after_info=after_info,
         engine=engine,
+        special_search_limit=special_search_limit,
+        special_multipv=special_multipv,
     )
 
 
