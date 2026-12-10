@@ -5,6 +5,7 @@ from pathlib import Path
 import chess
 
 from app.services.move_classification import (
+    _has_delayed_material_gain,
     classify_move,
     is_book_move,
 )
@@ -298,6 +299,28 @@ class MoveClassificationTests(unittest.TestCase):
         )
 
         self.assertEqual(result, "brilliant")
+
+    def test_material_gain_must_first_appear_after_five_full_moves(self):
+        early_gain_line = [
+            "e2e4",
+            "d7d5",
+            "e4d5",
+            "g8f6",
+            "d2d4",
+            "f6d5",
+            "c2c4",
+            "e7e6",
+            "b1c3",
+            "f8b4",
+        ]
+
+        self.assertFalse(
+            _has_delayed_material_gain(
+                chess.STARTING_FEN,
+                [chess.Move.from_uci(move) for move in early_gain_line],
+                minimum_plies=10,
+            )
+        )
 
     def test_brilliant_requires_a_confirmed_unique_best_move(self):
         fen = "3rk3/8/8/8/8/2N5/8/4K3 w - - 0 1"
