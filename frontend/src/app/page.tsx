@@ -318,6 +318,10 @@ function classifyLocalAnalysisMove(
     return "blunder";
   }
 
+  if (afterMateForMover !== null && afterMateForMover > 0) {
+    return "good";
+  }
+
   // Verpasste Materialchance vor einer bloßen Bewertung als "gut" prüfen.
   // Dazu wird der beste PV-Zweig vor dem Zug mit dem gespielten Zug samt
   // stärkster gegnerischer Antwort nach dem Zug verglichen.
@@ -339,10 +343,6 @@ function classifyLocalAnalysisMove(
     ) {
       return "miss";
     }
-  }
-
-  if (afterMateForMover !== null && afterMateForMover > 0) {
-    return "good";
   }
 
   if (
