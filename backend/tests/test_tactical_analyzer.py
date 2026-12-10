@@ -120,6 +120,7 @@ class TacticalAnalyzerTests(unittest.TestCase):
         )
 
         self.assertIn("aufgedecktes Schach", checks[0]["description"])
+        self.assertIn("muss zuerst", checks[0]["description"])
 
     def test_capture_is_reported_as_candidate(self):
         findings = self.detect_legal_move(
@@ -153,6 +154,8 @@ class TacticalAnalyzerTests(unittest.TestCase):
 
         # Eine geometrische Gabel bleibt ausdrücklich ein Kandidat.
         self.assertEqual(forks[0]["confidence"], "candidate")
+        self.assertIn("Springer", forks[0]["description"])
+        self.assertIn("Turm", forks[0]["description"])
 
     def test_single_attacked_piece_is_not_a_fork(self):
         findings = self.detect_legal_move(
@@ -177,6 +180,8 @@ class TacticalAnalyzerTests(unittest.TestCase):
         self.assertEqual(pins[0]["attacker_square"], "e8")
         self.assertEqual(pins[0]["target_squares"], "e2")
         self.assertEqual(pins[0]["confidence"], "confirmed")
+        self.assertIn("König auf e1", pins[0]["description"])
+        self.assertIn("nicht frei wegziehen", pins[0]["description"])
 
     def test_quiet_move_does_not_create_false_finding(self):
         findings = self.detect_legal_move(
@@ -203,6 +208,18 @@ class TacticalAnalyzerTests(unittest.TestCase):
             {"f4", "h4"},
         )
         self.assertEqual(skewers[0]["confidence"], "candidate")
+        self.assertIn("Dame", skewers[0]["description"])
+        self.assertIn("Turm", skewers[0]["description"])
+
+    def test_existing_slider_line_is_not_reported_as_new_skewer(self):
+        fen = "k7/1b6/8/8/r4Q1R/8/8/1K6 b - - 0 1"
+
+        findings = self.detect_legal_move(fen, "b7c8")
+
+        self.assertNotIn(
+            "skewer_candidate",
+            self.motifs(findings),
+        )
 
     def test_lower_value_piece_in_front_is_not_a_skewer(self):
         fen = "k7/1b6/8/8/r4R1Q/8/8/1K6 b - - 0 1"
@@ -268,7 +285,7 @@ class TacticalAnalyzerTests(unittest.TestCase):
         ]
 
         self.assertEqual(len(forks), 1)
-        self.assertIn("Schachgabel-Kandidat", forks[0]["description"])
+        self.assertIn("Schachgabel", forks[0]["description"])
         self.assertIn("c6", forks[0]["description"])
         self.assertNotIn(
             "mehrere wertvolle Ziele",
