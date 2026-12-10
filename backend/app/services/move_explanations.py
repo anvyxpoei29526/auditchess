@@ -1,0 +1,273 @@
+from __future__ import annotations
+
+import chess
+
+
+PIECE_NAMES = {
+    chess.PAWN: "Bauer",
+    chess.KNIGHT: "Springer",
+    chess.BISHOP: "Läufer",
+    chess.ROOK: "Turm",
+    chess.QUEEN: "Dame",
+    chess.KING: "König",
+}
+
+PIECE_VALUES = {
+    chess.PAWN: 100,
+    chess.KNIGHT: 320,
+    chess.BISHOP: 330,
+    chess.ROOK: 500,
+    chess.QUEEN: 900,
+}
+
+
+def _material_balance(board: chess.Board, color: chess.Color) -> int:
+    own = sum(
+        len(board.pieces(piece_type, color)) * value
+        for piece_type, value in PIECE_VALUES.items()
+    )
+    enemy = sum(
+        len(board.pieces(piece_type, not color)) * value
+        for piece_type, value in PIECE_VALUES.items()
+    )
+    return own - enemy
+
+
+def _capture_square(board: chess.Board, move: chess.Move) -> chess.Square:
+    if board.is_en_passant(move):
+        return move.to_square + (-8 if board.turn == chess.WHITE else 8)
+    return move.to_square
+
+
+def _material_loss_from_line(
+    before_fen: str,
+    played_move_uci: str,
+    opponent_pv: list[chess.Move] | None,
+) -> tuple[int | None, dict | None]:
+    """
+    Spielt den tatsächlichen Zug und die Engine-Hauptvariante nach.
+    Liefert den Materialsaldo aus Sicht des Spielers sowie einen
+    konkreten, in der Variante nicht zurückgewonnenen Schlag.
+    """
+    try:
+        board = chess.Board(before_fen)
+        if not board.is_valid():
+            return None, None
+
+        mover = board.turn
+        starting_balance = _material_balance(board, mover)
+
+        piece_ids: dict[chess.Square, int] = {}
+        next_id = 1
+        for square in board.piece_map():
+            piece_ids[square] = next_id
+            next_id += 1
+
+        capture_events = []
+        line = [chess.Move.from_uci(played_move_uci)]
+        line.extend(list(opponent_pv or [])[:14])
+
+        for move in line:
+            if move not in board.legal_moves:
+                break
+
+            moving_color = board.turn
+            moving_piece = board.piece_at(move.from_square)
+            moving_id = piece_ids.pop(move.from_square, None)
+            san = board.san(move)
+
+            captured_square = (
+                _capture_square(board, move)
+                if board.is_capture(move)
+                else None
+            )
+            captured_piece = (
+                board.piece_at(captured_square)
+                if captured_square is not None
+                else None
+            )
+            captured_id = (
+                piece_ids.pop(captured_square, None)
+                if captured_square is not None
+                else None
+            )
+
+            if captured_id is not None:
+                for event in capture_events:
+                    if event["attacker_id"] == captured_id:
+                        event["attacker_recaptured"] = True
+
+            if captured_piece is not None and moving_piece is not None:
+                capture_events.append({
+                    "capturing_color": moving_color,
+                    "victim_color": captured_piece.color,
+                    "victim_type": captured_piece.piece_type,
+                    "victim_square": chess.square_name(captured_square),
+                    "capture_san": san,
+                    "attacker_id": moving_id,
+                    "attacker_recaptured": False,
+                })
+
+            board.push(move)
+            if moving_id is not None:
+                piece_ids[move.to_square] = moving_id
+
+        material_delta = _material_balance(board, mover) - starting_balance
+        if material_delta > -100:
+            return material_delta, None
+
+        lasting_losses = [
+            event for event in capture_events
+            if (
+                event["capturing_color"] != mover
+                and event["victim_color"] == mover
+                and event["victim_type"] in {
+                    chess.KNIGHT, chess.BISHOP, chess.ROOK, chess.QUEEN
+                }
+                and not event["attacker_recaptured"]
+            )
+        ]
+        if not lasting_losses:
+            lasting_losses = [
+                event for event in capture_events
+                if (
+                    event["capturing_color"] != mover
+                    and event["victim_color"] == mover
+                    and event["victim_type"] in {
+                        chess.KNIGHT, chess.BISHOP, chess.ROOK, chess.QUEEN
+                    }
+                )
+            ]
+
+        if lasting_losses:
+            strongest = max(
+                lasting_losses,
+                key=lambda event: PIECE_VALUES.get(event["victim_type"], 0),
+            )
+            return material_delta, strongest
+
+        return material_delta, None
+
+    except (ValueError, TypeError, IndexError):
+        return None, None
+
+
+def _format_pawns(cp: int) -> str:
+    return f"{abs(cp) / 100:.1f}".replace(".", ",")
+
+
+def build_move_explanation(
+    *,
+    classification: str,
+    before_fen: str,
+    move_number: int,
+    mover_is_white: bool,
+    played_move_uci: str,
+    played_move_san: str,
+    best_move_san: str | None,
+    opponent_best_move_san: str | None,
+    opponent_pv: list[chess.Move] | None,
+    opponent_pv_san: str | None,
+    before_cp_for_mover: int | None,
+    after_cp_for_mover: int | None,
+    before_mate_for_mover: int | None,
+    after_mate_for_mover: int | None,
+) -> str | None:
+    """Erstellt eine belegbare Erklärung für Fehler und Patzer."""
+    if classification not in {"mistake", "blunder"}:
+        return None
+
+    side_prefix = f"{move_number}." if mover_is_white else f"{move_number}..."
+    played = f"{side_prefix} {played_move_san}"
+    parts = []
+
+    if best_move_san and best_move_san != played_move_san:
+        parts.append(
+            f"Die bessere Möglichkeit war {side_prefix} {best_move_san}. "
+            f"Mit {played} hast du diese Fortsetzung ausgelassen."
+        )
+    else:
+        parts.append(f"Nach {played} verschlechtert sich deine Stellung deutlich.")
+
+    if before_mate_for_mover is not None and before_mate_for_mover > 0:
+        if (
+            after_mate_for_mover is None
+            or after_mate_for_mover <= 0
+            or after_mate_for_mover > before_mate_for_mover
+        ):
+            parts.append(
+                "Vor deinem Zug bestand eine forcierte Mattchance. "
+                "Der gespielte Zug lässt diese Möglichkeit entkommen."
+            )
+
+    if after_mate_for_mover is not None and after_mate_for_mover < 0:
+        mate_distance = abs(after_mate_for_mover)
+        reply = opponent_best_move_san or "die beste gegnerische Fortsetzung"
+        line_text = (opponent_pv_san or "").strip()
+        detail = f"Der Gegner kann mit {reply} eine forcierte Mattfolge einleiten."
+        if mate_distance > 0:
+            detail += f" Stockfish meldet Matt in {mate_distance}."
+        if line_text:
+            detail += f" Die berechnete Folge beginnt: {line_text}."
+        parts.append(detail)
+        return " ".join(parts)
+
+    material_delta, capture = _material_loss_from_line(
+        before_fen,
+        played_move_uci,
+        opponent_pv,
+    )
+
+    if material_delta is not None and material_delta <= -100:
+        material_amount = _format_pawns(material_delta)
+        if capture:
+            piece_name = PIECE_NAMES[capture["victim_type"]]
+            parts.append(
+                f"In der besten Fortsetzung gewinnt der Gegner mit "
+                f"{capture['capture_san']} deinen {piece_name} auf "
+                f"{capture['victim_square']}. Der Schlagende wird in der "
+                f"geprüften Variante nicht zurückgewonnen; du bleibst "
+                f"insgesamt ungefähr {material_amount} Bauern an Material zurück."
+            )
+        else:
+            parts.append(
+                f"Die nachgespielte Engine-Hauptvariante endet mit einem "
+                f"Materialnachteil von ungefähr {material_amount} Bauern. "
+                "Die genaue Abwicklung ist in der angezeigten Zugfolge zu sehen."
+            )
+    else:
+        reply = opponent_best_move_san
+        line_text = (opponent_pv_san or "").strip()
+        if reply:
+            parts.append(
+                f"Die stärkste gegnerische Antwort ist {reply}. "
+                "Die längere Stockfish-Nachsuche bestätigt einen erheblichen "
+                "Stellungsverlust, weist in der Hauptvariante aber keinen "
+                "eindeutigen dauerhaften Figurenverlust nach."
+            )
+        else:
+            parts.append(
+                "Die längere Stockfish-Nachsuche bestätigt einen erheblichen "
+                "Stellungsverlust, kann ihn in der vorliegenden Variante "
+                "aber keinem einzelnen Materialschlag zuordnen."
+            )
+        if line_text:
+            parts.append(f"Die berechnete Fortsetzung lautet: {line_text}.")
+
+    if (
+        before_cp_for_mover is not None
+        and after_cp_for_mover is not None
+        and after_mate_for_mover is None
+    ):
+        before = _format_pawns(before_cp_for_mover)
+        after = _format_pawns(after_cp_for_mover)
+        parts.append(
+            f"Die Bewertung aus deiner Sicht fällt dabei von etwa "
+            f"{before} auf {after} Bauern."
+        )
+
+    parts.append(
+        "Die Einordnung beruht auf einer verlängerten lokalen Stockfish-Suche; "
+        "die Hauptvariante zeigt den konkreten Grund und die beste bekannte Widerlegung."
+    )
+    return " ".join(parts)
