@@ -828,6 +828,80 @@ def store_chesscom_games(
 
         pgn_text = remote.get("pgn")
 
+        # Fallback für PGN-Importe ohne Chess.com-Site-Header:
+        # Gleiche Spieler, gleiches Datum und identische legale Zugfolge
+        # kennzeichnen dieselbe Partie, auch wenn die URL fehlt.
+        if isinstance(pgn_text, str) and pgn_text.strip():
+            try:
+                remote_match_game = chess.pgn.read_game(io.StringIO(pgn_text))
+                if remote_match_game is not None and not remote_match_game.errors:
+                    remote_signature = tuple(
+                        move.uci()
+                        for move in remote_match_game.mainline_moves()
+                    )
+                    remote_headers = remote_match_game.headers
+                    remote_white = (remote_headers.get("White") or "Unknown").casefold()
+                    remote_black = (remote_headers.get("Black") or "Unknown").casefold()
+                    candidates_query = (
+                        db.query(Game)
+                        .filter(
+                            Game.external_id.is_(None),
+                            func.lower(Game.white) == remote_white,
+                            func.lower(Game.black) == remote_black,
+                        )
+                    )
+                    remote_date = remote_headers.get("Date")
+                    if remote_date and remote_date != "????.??.??":
+                        candidates_query = candidates_query.filter(
+                            Game.game_date == remote_date
+                        )
+
+                    for existing_pgn_game in candidates_query.all():
+                        existing_parsed = chess.pgn.read_game(
+                            io.StringIO(existing_pgn_game.pgn_text)
+                        )
+                        if existing_parsed is None or existing_parsed.errors:
+                            continue
+
+                        existing_signature = tuple(
+                            move.uci()
+                            for move in existing_parsed.mainline_moves()
+                        )
+                        if existing_signature != remote_signature:
+                            continue
+
+                        try:
+                            matched_end_time = int(remote.get("end_time") or 0)
+                        except (TypeError, ValueError):
+                            matched_end_time = 0
+
+                        existing_pgn_game.source = "chess.com"
+                        existing_pgn_game.source_username = username.lower()
+                        existing_pgn_game.external_id = external_id
+                        existing_pgn_game.external_end_time = matched_end_time
+
+                        try:
+                            db.commit()
+                        except Exception:
+                            db.rollback()
+                            rejected_games.append({
+                                "game_number": index,
+                                "reason": "Vergleichbare PGN-Partie konnte nicht mit Chess.com verknüpft werden.",
+                            })
+                            break
+
+                        duplicate_count += 1
+                        break
+                    else:
+                        existing_pgn_game = None
+
+                    if existing_pgn_game is not None and existing_pgn_game.external_id == external_id:
+                        continue
+            except Exception:
+                # Die reguläre PGN-Prüfung weiter unten liefert die
+                # maßgebliche Fehlermeldung für fehlerhafte Importdaten.
+                pass
+
         if not isinstance(pgn_text, str) or not pgn_text.strip():
             rejected_games.append({
                 "game_number": index,
