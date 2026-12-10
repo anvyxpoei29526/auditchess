@@ -1878,7 +1878,11 @@ def attempt_player_puzzle(
     response = {
         "correct": correct,
         "message": (
-            "Richtig. Der Zug wird von der Engine als beste oder gleichwertige Fortsetzung bestätigt."
+            (
+                "Richtig. Stockfish bestätigt den stärksten Zug."
+                if submitted_move == expected_move
+                else "Richtig. Deine Alternative liegt innerhalb der Toleranz zur stärksten Engine-Fortsetzung und wird als gleichwertig akzeptiert."
+            )
             if correct
             else "Noch nicht. Suche nach einer stärkeren Fortsetzung und versuche es erneut."
         ),
@@ -1888,8 +1892,13 @@ def attempt_player_puzzle(
     }
     if correct:
         response.update({
+            "accepted_move_san": board.san(submitted_move),
             "best_move_san": expected_san,
             "best_line_san": move.pv_san,
-            "explanation": move.explanation,
+            "explanation": (
+                move.explanation
+                if submitted_move == expected_move
+                else None
+            ),
         })
     return response
