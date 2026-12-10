@@ -168,6 +168,43 @@ class MoveClassificationTests(unittest.TestCase):
 
                 self.assertEqual(result, "miss")
 
+
+    def test_miss_is_not_good_when_played_move_wins_a_pawn_but_misses_queen(self):
+        fen = "q6k/8/8/3p4/2B5/8/8/R3K3 w - - 0 1"
+        best_line = [
+            "a1a8",
+            "h8g7",
+            "c4d5",
+            "g7h6",
+        ]
+        actual_line_after_play = [
+            "a8a1",
+            "e1f2",
+            "h8g7",
+            "f2e3",
+        ]
+
+        result = classify_move(
+            loss_cp=0,
+            played_move="c4d5",
+            best_move="a1a8",
+            before_cp=0,
+            after_cp=100,
+            before_fen=fen,
+            before_info={
+                "pv": [chess.Move.from_uci(move) for move in best_line]
+            },
+            after_info={
+                "pv": [
+                    chess.Move.from_uci(move)
+                    for move in actual_line_after_play
+                ]
+            },
+            book_dir=self.book_dir,
+        )
+
+        self.assertEqual(result, "miss")
+
     def test_material_loss_in_engine_line_confirms_blunder(self):
         fen = "7r/4k3/8/8/8/8/P7/4K2R w - - 0 1"
 
