@@ -575,10 +575,11 @@ export default function Home() {
   const [chessComPlayers, setChessComPlayers] = useState<string[]>([]);
   const [chessComCanRefresh, setChessComCanRefresh] = useState(false);
   const [chessComBusy, setChessComBusy] = useState<"import" | "refresh" | null>(null);
+  const [reanalyzingGame, setReanalyzingGame] = useState(false);
+  const [selectedGameReloadKey, setSelectedGameReloadKey] = useState(0);
 
   const fileInput = useRef<HTMLInputElement>(null);
   const analysisSequence = useRef(0);
-  const moveListRef = useRef<HTMLDivElement>(null);
 
   const resetBoardAnalysis = useCallback(() => {
     setAnalysisFen(null);
@@ -691,7 +692,7 @@ export default function Home() {
       active = false;
       if (timer) clearTimeout(timer);
     };
-  }, [selectedGameId, refreshGames]);
+  }, [selectedGameId, selectedGameReloadKey, refreshGames]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -890,6 +891,56 @@ export default function Home() {
       );
     } finally {
       setChessComBusy(null);
+    }
+  }
+
+  async function handleReanalyzeGame() {
+    if (selectedGameId === null) return;
+
+    setError("");
+    setSuccess("");
+    setReanalyzingGame(true);
+
+    try {
+      const response = await fetch(
+        `${API}/api/games/${selectedGameId}/reanalyze`,
+        { method: "POST" }
+      );
+      const result = await response.json();
+
+      if (!response.ok) {
+        const detail =
+          typeof result.detail === "string"
+            ? result.detail
+            : result.detail?.message;
+        throw new Error(detail || "Die vollständige Neu-Analyse ist fehlgeschlagen.");
+      }
+
+      goToPly(0);
+      setSelectedGame((current) =>
+        current
+          ? {
+              ...current,
+              status: "queued",
+              progress_plies: 0,
+              analysis_error: null,
+            }
+          : current
+      );
+
+      await refreshGames();
+      setSelectedGameReloadKey((key) => key + 1);
+      setSuccess(
+        result.message || "Die vollständige Partieanalyse wurde neu eingereiht."
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Die vollständige Neu-Analyse ist fehlgeschlagen."
+      );
+    } finally {
+      setReanalyzingGame(false);
     }
   }
 
@@ -1278,21 +1329,6 @@ export default function Home() {
     };
   }, [boardFen, analysisReady, analyzeCurrentPosition]);
 
-  // Die ausgewählte Zugposition bleibt in der Zugliste sichtbar.
-  useEffect(() => {
-    if (selectedPly <= 0) return;
-
-    const container = moveListRef.current;
-    const moveElement = container?.querySelector<HTMLElement>(
-      `[data-ply="${selectedPly}"]`
-    );
-
-    moveElement?.scrollIntoView({
-      behavior: "smooth",
-      block: "nearest",
-    });
-  }, [selectedPly, selectedGameId, selectedGame?.moves.length]);
-
   return (
     <main className="min-h-screen bg-[#080d18] text-slate-100">
 
@@ -1345,7 +1381,6 @@ export default function Home() {
               <div className="flex items-center justify-between gap-3">
                 <div>
                   <h2 className="text-sm font-semibold">Partien importieren</h2>
-                  <p className="text-[11px] text-slate-500">Chess.com oder PGN-Datei</p>
                 </div>
                 <button
                   type="button"
@@ -1454,12 +1489,6 @@ export default function Home() {
                     : "Neue Partien aktualisieren"}
                 </button>
 
-                <p className="text-xs leading-5 text-slate-500">
-                  Du kannst die Anzahl später erhöhen und den Import erneut starten.
-                  Bereits gespeicherte Partien werden erkannt und übersprungen;
-                  fehlende Partien aus dem gewählten jüngsten Zeitraum werden ergänzt.
-                  „Neue Partien aktualisieren“ sucht dagegen nur nach neueren Partien.
-                </p>
               </div>
 
               <div className="my-5 border-t border-slate-800" />
@@ -1485,10 +1514,6 @@ export default function Home() {
                 </button>
               </form>
 
-              <p className="mt-4 text-[10px] leading-4 text-slate-500">
-                AuditChess ist ein unabhängiges Projekt und weder mit Chess.com
-                verbunden noch von Chess.com unterstützt.
-              </p>
                 </div>
               )}
             </div>
@@ -1988,7 +2013,7 @@ export default function Home() {
                           Zugliste
                         </h3>
 
-                        <div ref={moveListRef} className="mt-2 max-h-[210px] overflow-y-auto">
+                        <div className="mt-2 max-h-[210px] overflow-y-auto">
                           <div className="grid grid-cols-[48px_1fr_1fr] gap-2 border-b border-slate-800 pb-2 text-xs text-slate-500">
                             <span>Zug</span>
                             <span>Weiß</span>
@@ -2285,13 +2310,13 @@ export default function Home() {
 
                         <button
                           type="button"
-                          onClick={() => void analyzeCurrentPosition(boardFen)}
-                          disabled={positionAnalyzing}
+                          onClick={() => void handleReanalyzeGame()}
+                          disabled={reanalyzingGame || selectedGame?.status !== "completed"}
                           className="mt-3 w-full rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-600 disabled:cursor-wait disabled:opacity-50"
                         >
-                          {positionAnalyzing
-                            ? "Stockfish rechnet ..."
-                            : "Analyse erneuern"}
+                          {reanalyzingGame
+                            ? "Partie wird vollständig neu analysiert ..."
+                            : "Gesamte Partie neu analysieren"}
                         </button>
                       </div>
                     </div>
