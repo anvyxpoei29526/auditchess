@@ -239,6 +239,7 @@ export default function SandboxPage() {
 
   function handleSquareClick({ square }: SquareHandlerArgs) {
     if (engineThinking) return;
+    const clickedSquare = square as Square;
 
     if (editorMode) {
       if (editorSelection === "erase") {
@@ -265,16 +266,16 @@ export default function SandboxPage() {
 
       if (selectedSquare) {
         const selectedMoves = chess.moves({ square: selectedSquare, verbose: true });
-        if (selectedMoves.some((move) => move.to === square)) {
-          if (executeMove(selectedSquare, square)) return;
+        if (selectedMoves.some((move) => move.to === clickedSquare)) {
+          if (executeMove(selectedSquare, clickedSquare)) return;
         }
       }
 
-      const piece = chess.get(square);
+      const piece = chess.get(clickedSquare);
       if (piece && piece.color === chess.turn()) {
-        const moves = chess.moves({ square, verbose: true });
-        setSelectedSquare(square);
-        setLegalTargets(moves.map((move) => move.to));
+        const moves = chess.moves({ square: clickedSquare, verbose: true });
+        setSelectedSquare(clickedSquare);
+        setLegalTargets(moves.map((move) => move.to as Square));
       } else {
         clearBoardSelection();
       }
@@ -630,7 +631,7 @@ export default function SandboxPage() {
                       {!editorMode && square === selectedSquare && (
                         <span className="pointer-events-none absolute inset-1 z-10 rounded-md ring-4 ring-amber-400/90" />
                       )}
-                      {!editorMode && legalTargets.includes(square) && (
+                      {!editorMode && legalTargets.includes(square as Square) && (
                         <span className={"pointer-events-none absolute z-10 rounded-full " + (
                           boardPieces[square]
                             ? "inset-1 border-4 border-emerald-400/80"
