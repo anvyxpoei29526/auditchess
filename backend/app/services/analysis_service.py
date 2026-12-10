@@ -47,6 +47,7 @@ def classify_move(
     engine=None,
     special_search_limit: chess.engine.Limit | None = None,
     special_multipv: int = 3,
+    previous_capture_context: dict | None = None,
 ) -> str:
     return classify_move_with_context(
         loss_cp=loss_cp,
@@ -63,6 +64,8 @@ def classify_move(
         engine=engine,
         special_search_limit=special_search_limit,
         special_multipv=special_multipv,
+        previous_capture_context=previous_capture_context,
+        after_mate_for_mover=after_mate,
     )
 
 
@@ -379,6 +382,7 @@ def analyze_game(
                     engine=engine,
                     special_search_limit=limit,
                     special_multipv=multipv,
+                    previous_capture_context=previous_capture_context,
                 )
 
                 # Kritische Züge werden mit denselben gewählten
@@ -478,6 +482,7 @@ def analyze_game(
                             engine=engine,
                             special_search_limit=limit,
                             special_multipv=multipv,
+                            previous_capture_context=previous_capture_context,
                         )
                     except Exception as exc:
                         # Die Grundanalyse bleibt gültig, wenn eine
