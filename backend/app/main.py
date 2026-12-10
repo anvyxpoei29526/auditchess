@@ -72,6 +72,104 @@ class PuzzleReplyRequest(BaseModel):
     fen: str = Field(min_length=20, max_length=120)
 
 
+class PositionSequenceAnalysisRequest(BaseModel):
+    fens: list[str] = Field(min_length=2, max_length=161)
+    limit_mode: Literal["time", "depth", "nodes"] = "time"
+    seconds: float = Field(default=0.25, ge=0.1, le=30.0)
+    depth: int = Field(default=18, ge=1, le=60)
+    nodes: int = Field(default=250000, ge=10000, le=100000000)
+
+
+class SandboxGameSaveRequest(BaseModel):
+    white: str = Field(min_length=1, max_length=120)
+    black: str = Field(min_length=1, max_length=120)
+    pgn_text: str = Field(min_length=1, max_length=120000)
+
+
+def normalize_termination(value: str | None) -> str | None:
+    if not value or not str(value).strip():
+        return None
+
+    raw = str(value).strip()
+    normalized = raw.casefold().replace("_", " ").replace("-", " ")
+
+    if "timeout" in normalized or "time forfeit" in normalized or "timevsinsufficient" in normalized:
+        return "timeout"
+    if "resign" in normalized:
+        return "resignation"
+    if "abandon" in normalized or "leave" in normalized:
+        return "abandoned"
+    if "checkmat" in normalized:
+        return "checkmate"
+    if "stalemat" in normalized:
+        return "stalemate"
+    if "agreed" in normalized:
+        return "agreed_draw"
+    if "repetition" in normalized:
+        return "repetition"
+    if "insufficient" in normalized:
+        return "insufficient_material"
+    if "50move" in normalized or "50 move" in normalized:
+        return "fifty_move_rule"
+    if "rules infraction" in normalized:
+        return "rules_infraction"
+    if "unterminated" in normalized:
+        return "unterminated"
+    if normalized == "normal":
+        return "normal"
+    return raw[:80]
+
+
+def termination_from_pgn(parsed_game: chess.pgn.Game) -> str | None:
+    termination = normalize_termination(parsed_game.headers.get("Termination"))
+    if termination and termination not in {"normal", "unterminated"}:
+        return termination
+
+    try:
+        final_board = parsed_game.end().board()
+        if final_board.is_checkmate():
+            return "checkmate"
+        if final_board.is_stalemate():
+            return "stalemate"
+    except Exception:
+        pass
+
+    return termination
+
+
+def chesscom_game_termination(remote: dict) -> str | None:
+    result_to_termination = {
+        "resigned": "resignation",
+        "timeout": "timeout",
+        "abandoned": "abandoned",
+        "checkmated": "checkmate",
+        "stalemate": "stalemate",
+        "agreed": "agreed_draw",
+        "repetition": "repetition",
+        "insufficient": "insufficient_material",
+        "50move": "fifty_move_rule",
+        "timevsinsufficient": "timeout",
+    }
+
+    for color in ("white", "black"):
+        player = remote.get(color)
+        if isinstance(player, dict):
+            player_result = str(player.get("result") or "").casefold()
+            if player_result in result_to_termination:
+                return result_to_termination[player_result]
+
+    pgn_text = remote.get("pgn")
+    if isinstance(pgn_text, str) and pgn_text.strip():
+        try:
+            parsed_game = chess.pgn.read_game(io.StringIO(pgn_text))
+            if parsed_game is not None and not parsed_game.errors:
+                return termination_from_pgn(parsed_game)
+        except Exception:
+            pass
+
+    return None
+
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -141,6 +239,10 @@ async def lifespan(app: FastAPI):
             ADD COLUMN IF NOT EXISTS external_end_time INTEGER
         """))
         connection.execute(text("""
+            ALTER TABLE games
+            ADD COLUMN IF NOT EXISTS termination VARCHAR(80)
+        """))
+        connection.execute(text("""
             CREATE INDEX IF NOT EXISTS ix_games_source_username
             ON games (source_username)
         """))
@@ -198,11 +300,21 @@ def get_queue():
 
 
 def game_summary(game: Game):
+    termination = game.termination
+    if not termination and game.pgn_text:
+        try:
+            parsed_game = chess.pgn.read_game(io.StringIO(game.pgn_text))
+            if parsed_game is not None and not parsed_game.errors:
+                termination = termination_from_pgn(parsed_game)
+        except Exception:
+            pass
+
     return {
         "id": game.id,
         "white": game.white,
         "black": game.black,
         "result": game.result,
+        "termination": termination,
         "event": game.event,
         "game_date": game.game_date,
         "eco": game.eco,
@@ -376,6 +488,7 @@ async def import_game(
             "white": headers.get("White") or "Unknown",
             "black": headers.get("Black") or "Unknown",
             "result": result,
+            "termination": termination_from_pgn(parsed_game),
             "event": headers.get("Event"),
             "game_date": headers.get("Date"),
             "eco": headers.get("ECO"),
@@ -414,6 +527,7 @@ async def import_game(
             white=item["white"],
             black=item["black"],
             result=item["result"],
+            termination=item["termination"],
             event=item["event"],
             game_date=item["game_date"],
             eco=item["eco"],
@@ -779,6 +893,7 @@ def store_chesscom_games(
         queue_error = str(exc)
 
     for index, remote in enumerate(remote_games, start=1):
+        remote_termination = chesscom_game_termination(remote)
         external_id = str(
             remote.get("uuid") or remote.get("url") or ""
         )
@@ -823,6 +938,9 @@ def store_chesscom_games(
                     existing_pgn_game.source_username = username.lower()
                     existing_pgn_game.external_id = external_id
                     existing_pgn_game.external_end_time = matched_end_time
+                    existing_pgn_game.termination = (
+                        remote_termination or existing_pgn_game.termination
+                    )
 
                     try:
                         db.commit()
@@ -896,6 +1014,9 @@ def store_chesscom_games(
                         existing_pgn_game.source_username = username.lower()
                         existing_pgn_game.external_id = external_id
                         existing_pgn_game.external_end_time = matched_end_time
+                        existing_pgn_game.termination = (
+                            remote_termination or existing_pgn_game.termination
+                        )
 
                         try:
                             db.commit()
@@ -972,6 +1093,7 @@ def store_chesscom_games(
             white=headers.get("White") or "Unknown",
             black=headers.get("Black") or "Unknown",
             result=result,
+            termination=remote_termination or termination_from_pgn(parsed_game),
             event=headers.get("Event"),
             game_date=headers.get("Date"),
             eco=headers.get("ECO"),
@@ -1518,6 +1640,207 @@ def analyze_position(request: PositionAnalysisRequest):
         "lines": lines,
     }
 
+
+
+
+
+@app.post("/api/analyze/sequence")
+def analyze_position_sequence(request: PositionSequenceAnalysisRequest):
+    """
+    Bewertet eine Reihe legaler Stellungen mit einem einzigen Stockfish-Prozess.
+    Die Route verändert keine gespeicherten Partien.
+    """
+    boards = []
+    for fen in request.fens:
+        try:
+            board = chess.Board(fen)
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(
+                status_code=422,
+                detail="Eine Stellung der Zugfolge enthält eine ungültige FEN.",
+            ) from exc
+
+        if not board.is_valid():
+            raise HTTPException(
+                status_code=422,
+                detail="Eine Stellung der Zugfolge ist keine gültige Schachstellung.",
+            )
+        boards.append(board)
+
+    if request.limit_mode == "depth":
+        search_limit = chess.engine.Limit(depth=request.depth)
+    elif request.limit_mode == "nodes":
+        search_limit = chess.engine.Limit(nodes=request.nodes)
+    else:
+        search_limit = chess.engine.Limit(time=request.seconds)
+
+    engine_path = os.getenv("STOCKFISH_PATH", "/usr/local/bin/stockfish")
+    engine_workdir = os.getenv("STOCKFISH_WORKDIR", "/opt/stockfish")
+    threads = max(1, int(os.getenv("STOCKFISH_THREADS", "6")))
+    hash_mb = max(16, int(os.getenv("STOCKFISH_HASH_MB", "512")))
+
+    positions = []
+    try:
+        with chess.engine.SimpleEngine.popen_uci(
+            engine_path,
+            timeout=120,
+            cwd=engine_workdir,
+        ) as stockfish:
+            stockfish.configure({"Threads": threads, "Hash": hash_mb})
+
+            for board in boards:
+                if board.is_checkmate():
+                    positions.append({
+                        "fen": board.fen(),
+                        "evaluation_cp_white": None,
+                        "mate_white": -1 if board.turn == chess.WHITE else 1,
+                        "best_move_uci": None,
+                        "depth": None,
+                        "nodes": None,
+                    })
+                    continue
+
+                if board.is_game_over():
+                    positions.append({
+                        "fen": board.fen(),
+                        "evaluation_cp_white": 0,
+                        "mate_white": None,
+                        "best_move_uci": None,
+                        "depth": None,
+                        "nodes": None,
+                    })
+                    continue
+
+                info = stockfish.analyse(board, search_limit)
+                score = info.get("score")
+                score_white = score.pov(chess.WHITE) if score is not None else None
+                pv = info.get("pv") or []
+                positions.append({
+                    "fen": board.fen(),
+                    "evaluation_cp_white": score_white.score() if score_white else None,
+                    "mate_white": score_white.mate() if score_white else None,
+                    "best_move_uci": pv[0].uci() if pv else None,
+                    "depth": info.get("depth"),
+                    "nodes": info.get("nodes"),
+                })
+
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Stockfish konnte die Zugfolge nicht bewerten: {exc}",
+        ) from exc
+
+    return {"positions": positions}
+
+
+@app.post("/api/games/sandbox")
+def save_sandbox_game(
+    request: SandboxGameSaveRequest,
+    db: Session = Depends(get_db),
+):
+    try:
+        parsed_game = chess.pgn.read_game(io.StringIO(request.pgn_text))
+    except Exception as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Die Sandbox-PGN ist ungültig: {exc}",
+        ) from exc
+
+    if parsed_game is None or parsed_game.errors:
+        raise HTTPException(
+            status_code=422,
+            detail="Die Sandbox-Partie konnte nicht als gültige PGN gelesen werden.",
+        )
+
+    moves = list(parsed_game.mainline_moves())
+    if not moves:
+        raise HTTPException(
+            status_code=422,
+            detail="Eine Partie ohne Züge kann nicht gespeichert werden.",
+        )
+
+    white = request.white.strip()
+    black = request.black.strip()
+    if not white or not black:
+        raise HTTPException(
+            status_code=422,
+            detail="Bitte gib beide Spielernamen an.",
+        )
+
+    headers = parsed_game.headers
+    headers["White"] = white
+    headers["Black"] = black
+    result = headers.get("Result", "*")
+    if result not in ["1-0", "0-1", "1/2-1/2", "*"]:
+        result = "*"
+        headers["Result"] = result
+
+    normalized_pgn = parsed_game.accept(chess.pgn.StringExporter(
+        headers=True,
+        variations=True,
+        comments=True,
+        columns=80,
+    ))
+
+    game = Game(
+        white=white,
+        black=black,
+        result=result,
+        termination=termination_from_pgn(parsed_game),
+        event=headers.get("Event") or "AuditChess Sandbox",
+        game_date=headers.get("Date"),
+        eco=headers.get("ECO"),
+        opening=headers.get("Opening"),
+        pgn_text=normalized_pgn,
+        status="queued",
+        total_plies=len(moves),
+        source="sandbox",
+    )
+
+    try:
+        db.add(game)
+        db.commit()
+        db.refresh(game)
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail=f"Die Sandbox-Partie konnte nicht gespeichert werden: {exc}",
+        ) from exc
+
+    job_id = None
+    try:
+        queue = get_queue()
+        job = queue.enqueue(
+            "app.services.analysis_service.analyze_game",
+            game.id,
+            job_timeout=3600,
+        )
+        job_id = job.id
+        game.analysis_job_id = job_id
+        db.commit()
+        db.refresh(game)
+    except Exception as exc:
+        db.rollback()
+        stored_game = db.get(Game, game.id)
+        if stored_game is not None:
+            stored_game.status = "failed"
+            stored_game.analysis_error = (
+                f"Partie gespeichert, doch die Analyse konnte nicht gestartet werden: {exc}"
+            )
+            db.commit()
+            db.refresh(stored_game)
+            game = stored_game
+
+    return {
+        **game_summary(game),
+        "job_id": job_id,
+        "message": (
+            "Die Partie wurde dauerhaft gespeichert und zur Analyse eingereiht."
+            if job_id
+            else "Die Partie wurde dauerhaft gespeichert; die Analyse konnte nicht gestartet werden."
+        ),
+    }
 
 
 @app.post("/api/games/{game_id}/reanalyze")
