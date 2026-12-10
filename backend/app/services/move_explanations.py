@@ -176,21 +176,38 @@ def _build_miss_explanation(
 
 def _material_loss_from_line(
     before_fen: str,
+    after_fen: str,
     played_move_uci: str,
+    mover_is_white: bool,
     opponent_pv: list[chess.Move] | None,
 ) -> tuple[int | None, dict | None]:
     """
-    Spielt den tatsächlichen Zug und die Engine-Hauptvariante nach.
-    Liefert den Materialsaldo aus Sicht des Spielers sowie einen
-    konkreten, in der Variante nicht zurückgewonnenen Schlag.
+    Prüft gegnerische Schläge ausschließlich ab der tatsächlichen Stellung
+    nach dem gespielten Zug. Die Stellung nach dem Zug muss exakt zur
+    Ausgangsstellung und zum gespielten Zug passen.
     """
     try:
-        board = chess.Board(before_fen)
-        if not board.is_valid():
+        before_board = chess.Board(before_fen)
+        if not before_board.is_valid():
             return None, None
 
-        mover = board.turn
-        starting_balance = _material_balance(board, mover)
+        mover = before_board.turn
+        expected_mover = chess.WHITE if mover_is_white else chess.BLACK
+        if mover != expected_mover:
+            return None, None
+
+        starting_balance = _material_balance(before_board, mover)
+        played_move = chess.Move.from_uci(played_move_uci)
+        if played_move not in before_board.legal_moves:
+            return None, None
+
+        before_board.push(played_move)
+        if before_board.fen() != after_fen:
+            return None, None
+
+        board = chess.Board(after_fen)
+        if not board.is_valid() or board.turn == mover:
+            return None, None
 
         piece_ids: dict[chess.Square, int] = {}
         next_id = 1
@@ -199,12 +216,12 @@ def _material_loss_from_line(
             next_id += 1
 
         capture_events = []
-        line = [chess.Move.from_uci(played_move_uci)]
-        line.extend(list(opponent_pv or [])[:14])
 
-        for move in line:
+        for move in list(opponent_pv or [])[:14]:
+            # Niemals eine nur teilweise oder aus einer anderen Stellung
+            # stammende Variante zur Behauptung eines Figurenverlusts nutzen.
             if move not in board.legal_moves:
-                break
+                return None, None
 
             moving_color = board.turn
             moving_piece = board.piece_at(move.from_square)
@@ -285,7 +302,6 @@ def _material_loss_from_line(
     except (ValueError, TypeError, IndexError):
         return None, None
 
-
 def _format_pawns(cp: int) -> str:
     return f"{abs(cp) / 100:.1f}".replace(".", ",")
 
@@ -299,6 +315,7 @@ def build_move_explanation(
     *,
     classification: str,
     before_fen: str,
+    after_fen: str,
     move_number: int,
     mover_is_white: bool,
     played_move_uci: str,
@@ -369,7 +386,9 @@ def build_move_explanation(
 
     material_delta, capture = _material_loss_from_line(
         before_fen,
+        after_fen,
         played_move_uci,
+        mover_is_white,
         opponent_pv,
     )
 
@@ -377,12 +396,14 @@ def build_move_explanation(
         material_amount = _format_pawns(material_delta)
         if capture:
             piece_name = PIECE_NAMES[capture["victim_type"]]
+            article = "deine" if capture["victim_type"] == chess.QUEEN else "deinen"
             parts.append(
-                f"In der besten Fortsetzung gewinnt der Gegner mit "
-                f"{capture['capture_san']} deinen {piece_name} auf "
-                f"{capture['victim_square']}. Der schlagende Stein bleibt "
-                f"in dieser Hauptvariante auf dem Brett; du bleibst "
-                f"insgesamt ungefähr {material_amount} Bauern an Material zurück."
+                f"Nach {played} schlägt der Gegner in der berechneten "
+                f"Hauptvariante mit {capture['capture_san']} {article} "
+                f"{piece_name} auf {capture['victim_square']}. Der schlagende "
+                f"Stein bleibt in dieser Hauptvariante auf dem Brett; du "
+                f"bleibst insgesamt ungefähr {material_amount} Bauern an "
+                "Material zurück."
             )
         else:
             parts.append(
