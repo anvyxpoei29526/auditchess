@@ -337,12 +337,12 @@ class MoveClassificationTests(unittest.TestCase):
 
         self.assertEqual(result, "great")
 
-    def test_great_requires_a_gap_of_at_least_two_pawns(self):
+    def test_great_requires_a_gap_of_at_least_three_pawns(self):
         fen = "4k3/8/8/8/8/8/8/4K2R w - - 0 1"
         engine = FakeEngine([
             {
                 "pv": [chess.Move.from_uci("h1h2")],
-                "score": FakeScore(199),
+                "score": FakeScore(299),
             },
             {
                 "pv": [chess.Move.from_uci("e1d1")],
