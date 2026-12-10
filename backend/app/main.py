@@ -56,6 +56,11 @@ class PuzzleAttemptRequest(BaseModel):
     reveal: bool = False
 
 
+class PuzzleReplyRequest(BaseModel):
+    player_name: str = Field(min_length=1, max_length=120)
+    fen: str = Field(min_length=20, max_length=120)
+
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -1901,3 +1906,116 @@ def attempt_player_puzzle(
             ),
         })
     return response
+
+
+
+@app.post("/api/players/puzzles/{move_analysis_id}/best-reply")
+def get_player_puzzle_best_reply(
+    move_analysis_id: int,
+    request: PuzzleReplyRequest,
+    db: Session = Depends(get_db),
+):
+    """Ermittelt den besten gegnerischen Antwortzug für eine Fortsetzungsstellung."""
+    player_name = request.player_name.strip()
+    if not player_name:
+        raise HTTPException(
+            status_code=400,
+            detail="Bitte einen Spielernamen angeben.",
+        )
+
+    player_key = player_name.casefold()
+    row = (
+        db.query(MoveAnalysis, Game)
+        .join(Game, Game.id == MoveAnalysis.game_id)
+        .filter(MoveAnalysis.id == move_analysis_id)
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Rätsel nicht gefunden.")
+
+    move, game = row
+    white_matches = (game.white or "").strip().casefold() == player_key
+    black_matches = (game.black or "").strip().casefold() == player_key
+    if (
+        not (white_matches or black_matches)
+        or move.color != ("white" if white_matches else "black")
+        or game.status != "completed"
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Dieses Rätsel gehört nicht zu diesem Spieler.",
+        )
+
+    try:
+        board = chess.Board(request.fen)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="Die übermittelte Stellung ist keine gültige FEN.",
+        ) from exc
+
+    opponent_color = chess.BLACK if move.color == "white" else chess.WHITE
+    if not board.is_valid() or board.turn != opponent_color:
+        raise HTTPException(
+            status_code=409,
+            detail="Die Stellung ist ungültig oder der Gegner ist nicht am Zug.",
+        )
+
+    if board.is_game_over():
+        return {
+            "done": True,
+            "message": "Die Partie ist beendet.",
+            "fen": board.fen(),
+            "move_uci": None,
+            "move_san": None,
+        }
+
+    engine_path = os.getenv("STOCKFISH_PATH", "/usr/local/bin/stockfish")
+    engine_workdir = os.getenv("STOCKFISH_WORKDIR", "/opt/stockfish")
+    threads = max(1, int(os.getenv("STOCKFISH_THREADS", "6")))
+    hash_mb = max(16, int(os.getenv("STOCKFISH_HASH_MB", "256")))
+    puzzle_seconds = float(os.getenv("STOCKFISH_PUZZLE_SECONDS", "0.35"))
+    puzzle_seconds = max(0.1, min(1.5, puzzle_seconds))
+
+    try:
+        with chess.engine.SimpleEngine.popen_uci(
+            engine_path,
+            timeout=15,
+            cwd=engine_workdir,
+        ) as puzzle_engine:
+            configuration = {}
+            if "Threads" in puzzle_engine.options:
+                configuration["Threads"] = threads
+            if "Hash" in puzzle_engine.options:
+                configuration["Hash"] = hash_mb
+            if configuration:
+                puzzle_engine.configure(configuration)
+
+            info = puzzle_engine.analyse(
+                board,
+                chess.engine.Limit(time=puzzle_seconds),
+            )
+            principal_variation = info.get("pv") or []
+            if not principal_variation:
+                raise RuntimeError("Stockfish lieferte keinen Antwortzug.")
+
+            reply = principal_variation[0]
+            if reply not in board.legal_moves:
+                raise RuntimeError("Stockfish lieferte einen ungültigen Antwortzug.")
+
+            san = board.san(reply)
+            board.push(reply)
+    except Exception as exc:
+        print(f"Engine-Antwort für Rätsel {move_analysis_id} fehlgeschlagen: {exc}")
+        raise HTTPException(
+            status_code=503,
+            detail="Stockfish konnte den gegnerischen Zug gerade nicht ermitteln. Bitte nochmals versuchen.",
+        ) from exc
+
+    return {
+        "done": board.is_game_over(),
+        "message": "Der Gegner hat seinen besten Engine-Zug gespielt.",
+        "move_uci": reply.uci(),
+        "move_san": san,
+        "fen": board.fen(),
+    }
