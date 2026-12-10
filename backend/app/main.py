@@ -1637,6 +1637,7 @@ def get_player_puzzles(
             or expected not in board.legal_moves
             or played not in board.legal_moves
             or expected == played
+            or expected.promotion not in (None, chess.QUEEN)
             or board.is_game_over()
         ):
             continue
