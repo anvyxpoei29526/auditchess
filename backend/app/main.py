@@ -1121,12 +1121,11 @@ def game_accuracy_fields(
 def get_games(
     db: Session = Depends(get_db),
 ):
-    games = (
-        db.query(Game)
-        .order_by(Game.created_at.desc())
-        .limit(100)
-        .all()
-    )
+    from app.services.player_analysis_service import _game_chronology_timestamp
+
+    games = db.query(Game).all()
+    games.sort(key=_game_chronology_timestamp, reverse=True)
+    games = games[:100]
 
     accuracy_by_game = game_accuracy_fields(
         db,
