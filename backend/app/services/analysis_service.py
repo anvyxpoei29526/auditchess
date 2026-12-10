@@ -31,6 +31,7 @@ def classify_move(
     after_cp: int | None = None,
     before_fen: str | None = None,
     mover_is_white: bool = True,
+    before_info: dict | None = None,
     after_info: dict | None = None,
     engine=None,
 ) -> str:
@@ -44,6 +45,7 @@ def classify_move(
         after_cp=after_cp,
         before_fen=before_fen,
         mover_is_white=mover_is_white,
+        before_info=before_info,
         after_info=after_info,
         engine=engine,
     )
@@ -368,7 +370,23 @@ def analyze_game(game_id: int) -> None:
                 # als Ausgangsbasis für den nächsten Zug verwendet.
                 before_info = after_info
 
-        # Erst nach erfolgreicher Analyse alle Ergebnisse speichern.
+        # Erst nach erfolgreicher Analyse alte Ergebnisse ersetzen.
+        # Taktische Funde ausdrücklich zuerst löschen, damit dies auch
+        # mit älteren Datenbankschemata ohne FK-CASCADE sicher gelingt.
+        old_move_ids = [
+            row[0]
+            for row in db.query(MoveAnalysis.id)
+            .filter(MoveAnalysis.game_id == game_id)
+            .all()
+        ]
+
+        if old_move_ids:
+            db.query(TacticalFinding).filter(
+                TacticalFinding.move_analysis_id.in_(old_move_ids)
+            ).delete(
+                synchronize_session=False
+            )
+
         db.query(MoveAnalysis).filter(
             MoveAnalysis.game_id == game_id
         ).delete(
