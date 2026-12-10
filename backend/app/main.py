@@ -94,6 +94,12 @@ async def lifespan(app: FastAPI):
             ADD COLUMN IF NOT EXISTS opponent_pv_san TEXT
         """))
 
+    with engine.begin() as connection:
+        connection.execute(text("""
+            ALTER TABLE move_analyses
+            ADD COLUMN IF NOT EXISTS explanation TEXT
+        """))
+
     # Felder für die Chess.com-Synchronisation älterer Datenbanken.
     with engine.begin() as connection:
         connection.execute(text("""
@@ -1435,6 +1441,7 @@ def get_game(
                 "mate_after_white": move.mate_after_white,
                 "evaluation_loss_cp": move.evaluation_loss_cp,
 		"classification": move.classification,
+                "explanation": move.explanation,
                 "depth": move.depth,
                 "nodes": move.nodes,
                 "pv_san": move.pv_san,
