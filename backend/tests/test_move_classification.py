@@ -223,7 +223,7 @@ class MoveClassificationTests(unittest.TestCase):
                     chess.Move.from_uci("a8a3"),
                     chess.Move.from_uci("e1f2"),
                     chess.Move.from_uci("h8g7"),
-                    chess.Move.from_uci("f2e3"),
+                    chess.Move.from_uci("f2e1"),
                 ]
             },
             book_dir=self.book_dir,
