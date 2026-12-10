@@ -1716,6 +1716,8 @@ def analyze_position_sequence(request: PositionSequenceAnalysisRequest):
                         "evaluation_cp_white": 0,
                         "mate_white": None,
                         "best_move_uci": None,
+                        "best_move_san": None,
+                        "pv_san": None,
                         "depth": None,
                         "nodes": None,
                     })
