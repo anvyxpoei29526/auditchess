@@ -88,8 +88,16 @@ def _played_capture_detail(
         if captured_piece is None:
             return None
 
+        captured_phrase = {
+            chess.PAWN: "den Bauern",
+            chess.KNIGHT: "den Springer",
+            chess.BISHOP: "den Läufer",
+            chess.ROOK: "den Turm",
+            chess.QUEEN: "die Dame",
+        }.get(captured_piece.piece_type, "die Figur")
+
         return {
-            "piece_name": PIECE_NAMES[captured_piece.piece_type],
+            "captured_phrase": captured_phrase,
             "square": chess.square_name(captured_square),
         }
     except (ValueError, TypeError, IndexError):
@@ -115,9 +123,10 @@ def _build_miss_explanation(
 
     if played_capture:
         parts.append(
-            f"Du hast mit {side_prefix} {played_move_san} zwar einen "
-            f"{played_capture['piece_name']} auf {played_capture['square']} "
-            "geschlagen und damit Material gewonnen."
+            f"Du hast mit {side_prefix} {played_move_san} zwar "
+            f"{played_capture['captured_phrase']} auf {played_capture['square']} "
+            "geschlagen. Dieser unmittelbare Gewinn ist jedoch kleiner "
+            "als die ausgelassene taktische Möglichkeit."
         )
     else:
         parts.append(
