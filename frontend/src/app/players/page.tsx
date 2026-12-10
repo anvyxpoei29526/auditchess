@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
+import Image from "next/image";
 import { Chess, type Square } from "chess.js";
 import type { PieceDropHandlerArgs, SquareHandlerArgs } from "react-chessboard";
 import { useEffect, useState, type FormEvent } from "react";
@@ -233,6 +234,25 @@ const QUALITY_COLORS: Record<string, string> = {
   forced_loss: "bg-slate-500",
   unclassified: "bg-slate-700",
 };
+
+const QUALITY_ICON_FILES: Record<string, string> = {
+  book: "book",
+  brilliant: "brilliant",
+  great: "great",
+  best: "best",
+  excellent: "excellent",
+  good: "good",
+  inaccuracy: "inaccuracy",
+  mistake: "mistake",
+  blunder: "blunder",
+  missed_mate: "miss",
+  forced_loss: "miss",
+  miss: "miss",
+};
+
+function qualityIconFile(classification: string): string | null {
+  return QUALITY_ICON_FILES[classification] ?? null;
+}
 
 const MOTIF_LABELS: Record<string, string> = {
   fork_candidate: "Gabel-Kandidat",
@@ -1403,7 +1423,18 @@ export default function PlayersPage() {
                       return (
                         <div key={category}>
                           <div className="mb-2 flex items-center justify-between gap-3 text-sm">
-                            <span className="text-slate-300">
+                            <span className="inline-flex items-center gap-2 text-slate-300">
+                              {qualityIconFile(category) && (
+                                <Image
+                                  src={`/move-icons/${qualityIconFile(category)}.png`}
+                                  alt=""
+                                  aria-hidden="true"
+                                  width={20}
+                                  height={20}
+                                  sizes="20px"
+                                  className="h-5 w-5 shrink-0 object-contain"
+                                />
+                              )}
                               {QUALITY_LABELS[category] ?? category}
                             </span>
                             <span className="font-mono text-slate-400">
