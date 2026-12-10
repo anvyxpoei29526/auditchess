@@ -579,7 +579,7 @@ def build_player_intelligence(
         "notes": [
             "Die Leistungsstatistik berücksichtigt nur abgeschlossene Partien.",
             "Die Fehlerquote zählt Ungenauigkeiten, Fehler, Patzer, Misses und verpasste Mattmöglichkeiten.",
-            "Eröffnungszüge werden separat gezählt und nicht in die Fehlerquote eingerechnet.",
+            "Buchzüge werden separat ausgewiesen und nicht in die Fehlerquote eingerechnet.",
             "Brilliant und Great sind AuditChess-eigene Engine-Heuristiken.",
             "Forced-loss-Züge werden nicht als neu verursachte Fehler gezählt, da die Stellung bereits zuvor verloren war.",
             "Der durchschnittliche Centipawn-Verlust berücksichtigt nur Züge mit zwei verfügbaren Centipawn-Bewertungen.",
