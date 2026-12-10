@@ -75,7 +75,14 @@ def classify_game_phase(fen: str) -> str:
 
 
 def _game_chronology_timestamp(game: Game) -> float:
-    """Bevorzugt das Partiedatum; bei fehlendem PGN-Datum den Importzeitpunkt."""
+    """Bevorzugt den Partie-Endzeitpunkt; ersatzweise PGN-Datum und Importzeit."""
+    try:
+        end_time = int(game.external_end_time or 0)
+        if end_time > 0:
+            return float(end_time)
+    except (TypeError, ValueError):
+        pass
+
     raw_date = (game.game_date or "").strip()
     if raw_date and "?" not in raw_date:
         normalized = raw_date.replace(".", "-").replace("/", "-")
