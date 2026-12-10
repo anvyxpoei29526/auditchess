@@ -1703,6 +1703,8 @@ def analyze_position_sequence(request: PositionSequenceAnalysisRequest):
                         "evaluation_cp_white": None,
                         "mate_white": -1 if board.turn == chess.WHITE else 1,
                         "best_move_uci": None,
+                        "best_move_san": None,
+                        "pv_san": None,
                         "depth": None,
                         "nodes": None,
                     })
@@ -1723,11 +1725,24 @@ def analyze_position_sequence(request: PositionSequenceAnalysisRequest):
                 score = info.get("score")
                 score_white = score.pov(chess.WHITE) if score is not None else None
                 pv = info.get("pv") or []
+                best_move = pv[0] if pv and pv[0] in board.legal_moves else None
+                best_move_san = board.san(best_move) if best_move else None
+
+                pv_board = board.copy(stack=False)
+                pv_san = []
+                for pv_move in pv[:10]:
+                    if pv_move not in pv_board.legal_moves:
+                        break
+                    pv_san.append(pv_board.san(pv_move))
+                    pv_board.push(pv_move)
+
                 positions.append({
                     "fen": board.fen(),
                     "evaluation_cp_white": score_white.score() if score_white else None,
                     "mate_white": score_white.mate() if score_white else None,
-                    "best_move_uci": pv[0].uci() if pv else None,
+                    "best_move_uci": best_move.uci() if best_move else None,
+                    "best_move_san": best_move_san,
+                    "pv_san": " ".join(pv_san) if pv_san else None,
                     "depth": info.get("depth"),
                     "nodes": info.get("nodes"),
                 })
