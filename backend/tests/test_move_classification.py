@@ -254,8 +254,22 @@ class MoveClassificationTests(unittest.TestCase):
 
         self.assertEqual(result, "blunder")
 
-    def test_brilliant_sacrifice(self):
-        fen = "3rk3/8/8/8/8/2N5/8/4K3 w - - 0 1"
+    def test_brilliant_sacrifice_requires_delayed_material_gain(self):
+        fen = "3r3k/q7/8/8/n7/2N5/8/R6K w - - 0 1"
+        best_line = [
+            "c3d5",
+            "d8d5",
+            "h1g2",
+            "h8h7",
+            "g2f3",
+            "a4c5",
+            "f3f4",
+            "h7g6",
+            "f4g4",
+            "g6h6",
+            "a1a7",
+        ]
+        opponent_line = best_line[1:]
 
         result = classify_move(
             loss_cp=0,
@@ -264,22 +278,20 @@ class MoveClassificationTests(unittest.TestCase):
             before_cp=0,
             after_cp=0,
             before_fen=fen,
+            before_info={
+                "pv": [chess.Move.from_uci(move) for move in best_line]
+            },
             after_info={
-                "pv": [
-                    chess.Move.from_uci("d8d5"),
-                    chess.Move.from_uci("e1f2"),
-                    chess.Move.from_uci("e8f7"),
-                    chess.Move.from_uci("f2g3"),
-                ]
+                "pv": [chess.Move.from_uci(move) for move in opponent_line]
             },
             engine=FakeEngine([
                 {
-                    "pv": [chess.Move.from_uci("c3d5")],
-                    "score": FakeScore(200),
+                    "pv": [chess.Move.from_uci(move) for move in best_line],
+                    "score": FakeScore(500),
                 },
                 {
-                    "pv": [chess.Move.from_uci("e1f2")],
-                    "score": FakeScore(-100),
+                    "pv": [chess.Move.from_uci("a1a2")],
+                    "score": FakeScore(0),
                 },
             ]),
             book_dir=self.book_dir,
@@ -325,12 +337,12 @@ class MoveClassificationTests(unittest.TestCase):
 
         self.assertEqual(result, "great")
 
-    def test_great_requires_a_gap_of_at_least_three_pawns(self):
+    def test_great_requires_a_gap_of_at_least_two_pawns(self):
         fen = "4k3/8/8/8/8/8/8/4K2R w - - 0 1"
         engine = FakeEngine([
             {
                 "pv": [chess.Move.from_uci("h1h2")],
-                "score": FakeScore(200),
+                "score": FakeScore(199),
             },
             {
                 "pv": [chess.Move.from_uci("e1d1")],
@@ -345,6 +357,60 @@ class MoveClassificationTests(unittest.TestCase):
             before_cp=0,
             before_fen=fen,
             engine=engine,
+            book_dir=self.book_dir,
+        )
+
+        self.assertEqual(result, "best")
+
+    def test_recapture_is_not_great_even_with_a_large_engine_gap(self):
+        fen = "7k/8/8/8/8/2r5/1B6/4K3 w - - 0 1"
+
+        result = classify_move(
+            loss_cp=0,
+            played_move="b2c3",
+            best_move="b2c3",
+            before_cp=0,
+            after_cp=0,
+            before_fen=fen,
+            previous_capture_context={"capturer_square": chess.C3},
+            engine=FakeEngine([
+                {
+                    "pv": [chess.Move.from_uci("b2c3")],
+                    "score": FakeScore(600),
+                },
+                {
+                    "pv": [chess.Move.from_uci("e1d1")],
+                    "score": FakeScore(0),
+                },
+            ]),
+            book_dir=self.book_dir,
+        )
+
+        self.assertEqual(result, "best")
+
+    def test_move_immediately_recaptured_is_not_great(self):
+        fen = "2r4k/8/2n5/1B6/8/8/8/4K3 w - - 0 1"
+
+        result = classify_move(
+            loss_cp=0,
+            played_move="b5c6",
+            best_move="b5c6",
+            before_cp=0,
+            after_cp=0,
+            before_fen=fen,
+            after_info={
+                "pv": [chess.Move.from_uci("c8c6")]
+            },
+            engine=FakeEngine([
+                {
+                    "pv": [chess.Move.from_uci("b5c6")],
+                    "score": FakeScore(600),
+                },
+                {
+                    "pv": [chess.Move.from_uci("e1d1")],
+                    "score": FakeScore(0),
+                },
+            ]),
             book_dir=self.book_dir,
         )
 
