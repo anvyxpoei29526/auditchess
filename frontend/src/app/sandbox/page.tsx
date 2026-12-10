@@ -199,6 +199,7 @@ export default function SandboxPage() {
   const [whiteName, setWhiteName] = useState("Weiß");
   const [blackName, setBlackName] = useState("Schwarz");
   const [savingGame, setSavingGame] = useState(false);
+  const [savedGameId, setSavedGameId] = useState<number | null>(null);
   const [saveError, setSaveError] = useState("");
   const [sessionRestored, setSessionRestored] = useState(false);
   const [engineSide, setEngineSide] = useState<EngineSide>("off");
@@ -253,6 +254,7 @@ export default function SandboxPage() {
           moveRatings?: MoveRating[];
           whiteName?: string;
           blackName?: string;
+          savedGameId?: number | null;
         };
         if (
           typeof saved.gameFen === "string" &&
@@ -280,6 +282,7 @@ export default function SandboxPage() {
             setMoveRatings(Array.isArray(saved.moveRatings) ? saved.moveRatings : []);
             setWhiteName(typeof saved.whiteName === "string" ? saved.whiteName : "Weiß");
             setBlackName(typeof saved.blackName === "string" ? saved.blackName : "Schwarz");
+            setSavedGameId(typeof saved.savedGameId === "number" ? saved.savedGameId : null);
           }
         }
       }
@@ -302,6 +305,7 @@ export default function SandboxPage() {
         moveRatings,
         whiteName,
         blackName,
+        savedGameId,
       }));
     } catch {
       // Bei gesperrtem Speicher bleibt die Partie bis zum Verlassen der Seite im Arbeitsspeicher.
@@ -321,6 +325,8 @@ export default function SandboxPage() {
     setMoveHistory((current) => [...current, san]);
     setMoveRatings([]);
     setRatingError("");
+    setSavedGameId(null);
+    setSaveError("");
     setAnalysis(null);
     setHint(null);
     setAnalysisError("");
@@ -330,7 +336,7 @@ export default function SandboxPage() {
   }
 
   function executeMove(from: Square, to: Square, promotion = promotionChoice): boolean {
-    if (editorMode || engineThinking) return false;
+    if (editorMode || engineThinking || ratingLoading || savingGame) return false;
     try {
       const chess = new Chess(gameFen);
       const move = chess.move({ from, to, promotion });
@@ -343,7 +349,7 @@ export default function SandboxPage() {
   }
 
   function handlePieceDrop({ sourceSquare, targetSquare }: PieceDropHandlerArgs): boolean {
-    if (!targetSquare || engineThinking) return false;
+    if (!targetSquare || engineThinking || ratingLoading || savingGame) return false;
     if (editorMode) {
       const piece = editorSquares[sourceSquare];
       if (!piece) return false;
@@ -359,7 +365,7 @@ export default function SandboxPage() {
   }
 
   function handleSquareClick({ square }: SquareHandlerArgs) {
-    if (engineThinking) return;
+    if (engineThinking || ratingLoading || savingGame) return;
     const clickedSquare = square as Square;
 
     if (editorMode) {
@@ -427,6 +433,8 @@ export default function SandboxPage() {
       setMoveHistory([]);
       setMoveRatings([]);
       setRatingError("");
+      setSavedGameId(null);
+      setSaveError("");
       setEditorMode(false);
       setEditorSelection(null);
       setHint(null);
@@ -455,6 +463,8 @@ export default function SandboxPage() {
       setMoveHistory([]);
       setMoveRatings([]);
       setRatingError("");
+      setSavedGameId(null);
+      setSaveError("");
       setEditorSquares(parseFenPieces(nextFen));
       setEditorTurn(nextFen.split(/\s+/)[1] === "b" ? "black" : "white");
       setEditorMode(false);
@@ -481,6 +491,8 @@ export default function SandboxPage() {
     setMoveHistory([]);
     setMoveRatings([]);
     setRatingError("");
+    setSavedGameId(null);
+    setSaveError("");
     setEditorMode(false);
     setEditorSquares(parseFenPieces(START_FEN));
     setEditorTurn("white");
@@ -495,7 +507,7 @@ export default function SandboxPage() {
   }
 
   function undoMove() {
-    if (editorMode || positionHistory.length <= 1 || engineThinking) return;
+    if (editorMode || positionHistory.length <= 1 || engineThinking || ratingLoading || savingGame) return;
 
     let pliesToUndo = 1;
     const onePlyBackFen = positionHistory[positionHistory.length - 2];
@@ -527,7 +539,7 @@ export default function SandboxPage() {
   }
 
   async function rateMoves() {
-    if (editorMode || ratingLoading || moveHistory.length === 0) return;
+    if (editorMode || ratingLoading || engineThinking || savingGame || moveHistory.length === 0) return;
     setRatingLoading(true);
     setRatingError("");
     setStatusMessage("");
@@ -630,7 +642,7 @@ export default function SandboxPage() {
   }
 
   async function saveGamePermanently() {
-    if (savingGame || moveHistory.length === 0) return;
+    if (savingGame || ratingLoading || engineThinking || savedGameId !== null || moveHistory.length === 0) return;
     setSavingGame(true);
     setSaveError("");
     setStatusMessage("");
@@ -651,6 +663,7 @@ export default function SandboxPage() {
         throw new Error(typeof detail === "string" ? detail : "Die Partie konnte nicht gespeichert werden.");
       }
       const saved = payload as { id: number; status: string; message?: string };
+      setSavedGameId(saved.id);
       setStatusMessage("Partie dauerhaft als #" + saved.id + " gespeichert. " + (saved.message ?? ""));
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : "Die Partie konnte nicht gespeichert werden.");
@@ -861,7 +874,8 @@ export default function SandboxPage() {
             <button
               type="button"
               onClick={resetGame}
-              className="rounded-lg border border-slate-700 px-3 py-2 text-sm text-slate-300 hover:border-slate-500"
+              disabled={ratingLoading || savingGame}
+              className="rounded-lg border border-slate-700 px-3 py-2 text-sm text-slate-300 hover:border-slate-500 disabled:opacity-40"
             >
               Neue Partie
             </button>
@@ -898,7 +912,7 @@ export default function SandboxPage() {
                 options={{
                   position: boardFen,
                   boardOrientation,
-                  allowDragging: editorMode || (!engineThinking && !new Chess(gameFen).isGameOver()),
+                  allowDragging: editorMode || (!engineThinking && !ratingLoading && !savingGame && !new Chess(gameFen).isGameOver()),
                   showNotation: true,
                   onPieceDrop: handlePieceDrop,
                   onSquareClick: handleSquareClick,
@@ -1066,14 +1080,14 @@ export default function SandboxPage() {
                         <span key={String(index) + "-" + san} className="rounded-md border border-slate-800 bg-slate-900 px-2 py-1 text-xs text-slate-300" title={rating?.label ?? "Noch nicht bewertet"}>
                           <span className="mr-1 text-slate-600">{Math.floor(index / 2) + 1}{index % 2 === 0 ? "." : "..."}</span>
                           {san}
-                          {rating && <strong className={"ml-1 " + (rating.best ? "text-emerald-300" : rating.symbol === "??" || rating.symbol === "?" ? "text-rose-300" : rating.symbol === "!?" ? "text-amber-300" : "text-slate-300")}>{rating.symbol}</strong>}
+                          {rating && <strong className={"ml-1 " + (rating.best ? "text-emerald-300" : rating.symbol === "??" || rating.symbol === "?" ? "text-rose-300" : rating.symbol === "?!" ? "text-amber-300" : "text-slate-300")}>{rating.symbol}</strong>}
                         </span>
                       );
                     })}
                   </div>
                 )}
                 <div className="mt-3 flex flex-wrap items-center gap-2">
-                  <button type="button" onClick={() => void rateMoves()} disabled={ratingLoading || editorMode || moveHistory.length === 0} className="rounded-lg bg-slate-700 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-600 disabled:opacity-40">
+                  <button type="button" onClick={() => void rateMoves()} disabled={ratingLoading || engineThinking || savingGame || editorMode || moveHistory.length === 0} className="rounded-lg bg-slate-700 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-600 disabled:opacity-40">
                     {ratingLoading ? "Bewerte Zugfolge ..." : "Züge mit Symbolen bewerten"}
                   </button>
                   {ratingError && <span className="text-xs text-red-300">{ratingError}</span>}
@@ -1141,7 +1155,7 @@ export default function SandboxPage() {
                 <button
                   type="button"
                   onClick={startEditor}
-                  disabled={engineThinking}
+                  disabled={engineThinking || ratingLoading || savingGame}
                   className="rounded-lg border border-slate-700 px-3 py-2.5 text-sm text-slate-200 hover:border-amber-600 disabled:opacity-40"
                 >
                   Figuren aufstellen
@@ -1303,15 +1317,15 @@ export default function SandboxPage() {
               <div className="mt-3 grid grid-cols-2 gap-2">
                 <label className="text-xs text-slate-400">
                   Weiß
-                  <input value={whiteName} onChange={(event) => setWhiteName(event.target.value)} maxLength={120} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white" />
+                  <input value={whiteName} onChange={(event) => { setWhiteName(event.target.value); setSavedGameId(null); setSaveError(""); }} maxLength={120} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white" />
                 </label>
                 <label className="text-xs text-slate-400">
                   Schwarz
-                  <input value={blackName} onChange={(event) => setBlackName(event.target.value)} maxLength={120} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white" />
+                  <input value={blackName} onChange={(event) => { setBlackName(event.target.value); setSavedGameId(null); setSaveError(""); }} maxLength={120} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white" />
                 </label>
               </div>
-              <button type="button" onClick={() => void saveGamePermanently()} disabled={savingGame || moveHistory.length === 0 || !whiteName.trim() || !blackName.trim()} className="mt-3 w-full rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-40">
-                {savingGame ? "Speichere Partie ..." : "Partie dauerhaft aufnehmen"}
+              <button type="button" onClick={() => void saveGamePermanently()} disabled={savingGame || ratingLoading || engineThinking || savedGameId !== null || moveHistory.length === 0 || !whiteName.trim() || !blackName.trim()} className="mt-3 w-full rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-40">
+                {savingGame ? "Speichere Partie ..." : savedGameId !== null ? "Bereits gespeichert als #" + savedGameId : "Partie dauerhaft aufnehmen"}
               </button>
               {saveError && <p className="mt-2 text-xs text-red-300">{saveError}</p>}
             </section>
