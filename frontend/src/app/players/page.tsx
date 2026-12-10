@@ -364,6 +364,8 @@ export default function PlayersPage() {
       return;
     }
 
+    // Der lokale String bleibt auch innerhalb der asynchronen Funktion sicher definiert.
+    const playerName = report.player;
     const controller = new AbortController();
     let active = true;
 
@@ -373,7 +375,7 @@ export default function PlayersPage() {
       setPuzzleResult(null);
       try {
         const response = await fetch(
-          `${API}/api/players/puzzles?name=${encodeURIComponent(report.player)}&limit=100`,
+          `${API}/api/players/puzzles?name=${encodeURIComponent(playerName)}&limit=100`,
           { cache: "no-store", signal: controller.signal }
         );
         const payload = await response.json().catch(() => null);
