@@ -3,6 +3,7 @@ import json
 import os
 import re
 from datetime import datetime, timezone
+from typing import Literal
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -38,8 +39,16 @@ from sqlalchemy import text, func, or_
 
 class PositionAnalysisRequest(BaseModel):
     fen: str
-    limit_mode: str = Field(default="time", max_length=10)
+    limit_mode: Literal["time", "depth", "nodes"] = "time"
     seconds: float = Field(default=1.0, ge=0.1, le=30.0)
+    depth: int = Field(default=24, ge=1, le=60)
+    nodes: int = Field(default=1000000, ge=10000, le=100000000)
+    multipv: int = Field(default=3, ge=1, le=3)
+
+
+class GameReanalysisRequest(BaseModel):
+    limit_mode: Literal["time", "depth", "nodes"] = "time"
+    seconds: float = Field(default=0.8, ge=0.1, le=30.0)
     depth: int = Field(default=24, ge=1, le=60)
     nodes: int = Field(default=1000000, ge=10000, le=100000000)
     multipv: int = Field(default=3, ge=1, le=3)
@@ -1512,6 +1521,7 @@ def analyze_position(request: PositionAnalysisRequest):
 @app.post("/api/games/{game_id}/reanalyze")
 def reanalyze_game(
     game_id: int,
+    request: GameReanalysisRequest,
     db: Session = Depends(get_db),
 ):
     game = db.get(Game, game_id)
@@ -1555,6 +1565,11 @@ def reanalyze_game(
         job = queue.enqueue(
             "app.services.analysis_service.analyze_game",
             game_id,
+            request.limit_mode,
+            request.seconds,
+            request.depth,
+            request.nodes,
+            request.multipv,
             job_timeout=3600,
         )
     except Exception as exc:
@@ -1589,8 +1604,16 @@ def reanalyze_game(
     return {
         **game_summary(queued_game),
         "job_id": job.id,
+        "analysis_settings": {
+            "limit_mode": request.limit_mode,
+            "seconds": request.seconds,
+            "depth": request.depth,
+            "nodes": request.nodes,
+            "multipv": request.multipv,
+        },
         "message": (
-            "Die vollständige Partieanalyse wurde neu eingereiht. "
+            "Die vollständige Partieanalyse wurde mit den aktuell "
+            "eingestellten Stockfish-Werten neu eingereiht. "
             "Zugbewertungen und taktische Funde werden nach erfolgreichem "
             "Abschluss vollständig in der Datenbank ersetzt."
         ),
