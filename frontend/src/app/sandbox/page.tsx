@@ -215,7 +215,7 @@ export default function SandboxPage() {
   const [boardOrientation, setBoardOrientation] = useState<"white" | "black">("white");
   const [selectedSquare, setSelectedSquare] = useState<Square | null>(null);
   const [legalTargets, setLegalTargets] = useState<Square[]>([]);
-  const [promotionChoice, setPromotionChoice] = useState<"q" | "r" | "b" | "n">("q");
+  const [pendingPromotion, setPendingPromotion] = useState<{ from: Square; to: Square } | null>(null);
   const [limitMode, setLimitMode] = useState<LimitMode>("time");
   const [seconds, setSeconds] = useState(1);
   const [depth, setDepth] = useState(24);
@@ -236,10 +236,6 @@ export default function SandboxPage() {
   const boardFen = editorMode ? editorFen : gameFen;
   const boardPieces = editorMode ? editorSquares : parseFenPieces(gameFen);
   const settings = { limit_mode: limitMode, seconds, depth, nodes, multipv };
-  const engineTurn =
-    engineSide !== "off" &&
-    ((engineSide === "white" && gameFen.split(/\s+/)[1] !== "b") ||
-      (engineSide === "black" && gameFen.split(/\s+/)[1] === "b"));
 
   useEffect(() => {
     try {
@@ -332,15 +328,31 @@ export default function SandboxPage() {
     setAnalysisError("");
     setEngineError("");
     setStatusMessage("");
+    setPendingPromotion(null);
     clearBoardSelection();
   }
 
-  function executeMove(from: Square, to: Square, promotion = promotionChoice): boolean {
+  function executeMove(from: Square, to: Square, promotion?: "q" | "r" | "b" | "n"): boolean {
     if (editorMode || engineThinking || ratingLoading || savingGame) return false;
     try {
       const chess = new Chess(gameFen);
-      const move = chess.move({ from, to, promotion });
+      const movingPiece = chess.get(from);
+      const isPromotion =
+        movingPiece?.type === "p" && (to[1] === "1" || to[1] === "8");
+
+      if (isPromotion && !promotion) {
+        setPendingPromotion({ from, to });
+        clearBoardSelection();
+        return false;
+      }
+
+      const move = chess.move({
+        from,
+        to,
+        ...(isPromotion && promotion ? { promotion } : {}),
+      });
       if (!move) return false;
+      setPendingPromotion(null);
       recordPosition(chess, move.san);
       return true;
     } catch {
@@ -349,7 +361,7 @@ export default function SandboxPage() {
   }
 
   function handlePieceDrop({ sourceSquare, targetSquare }: PieceDropHandlerArgs): boolean {
-    if (!targetSquare || engineThinking || ratingLoading || savingGame) return false;
+    if (!targetSquare || engineThinking || ratingLoading || savingGame || pendingPromotion) return false;
     if (editorMode) {
       const piece = editorSquares[sourceSquare];
       if (!piece) return false;
@@ -365,7 +377,7 @@ export default function SandboxPage() {
   }
 
   function handleSquareClick({ square }: SquareHandlerArgs) {
-    if (engineThinking || ratingLoading || savingGame) return;
+    if (engineThinking || ratingLoading || savingGame || pendingPromotion) return;
     const clickedSquare = square as Square;
 
     if (editorMode) {
@@ -412,6 +424,7 @@ export default function SandboxPage() {
   }
 
   function startEditor() {
+    setPendingPromotion(null);
     setEditorSquares(parseFenPieces(gameFen));
     setEditorTurn(gameFen.split(/\s+/)[1] === "b" ? "black" : "white");
     setEditorSelection(null);
@@ -426,6 +439,7 @@ export default function SandboxPage() {
   function acceptEditorPosition() {
     try {
       const chess = new Chess(editorFen);
+      setPendingPromotion(null);
       const nextFen = chess.fen();
       setGameFen(nextFen);
       setFenDraft(nextFen);
@@ -456,6 +470,7 @@ export default function SandboxPage() {
   function loadFenDraft() {
     try {
       const chess = new Chess(fenDraft.trim());
+      setPendingPromotion(null);
       const nextFen = chess.fen();
       setGameFen(nextFen);
       setFenDraft(nextFen);
@@ -485,6 +500,7 @@ export default function SandboxPage() {
   }
 
   function resetGame() {
+    setPendingPromotion(null);
     setGameFen(START_FEN);
     setFenDraft(START_FEN);
     setPositionHistory([START_FEN]);
@@ -507,7 +523,7 @@ export default function SandboxPage() {
   }
 
   function undoMove() {
-    if (editorMode || positionHistory.length <= 1 || engineThinking || ratingLoading || savingGame) return;
+    if (editorMode || positionHistory.length <= 1 || engineThinking || ratingLoading || savingGame || pendingPromotion) return;
 
     let pliesToUndo = 1;
     const onePlyBackFen = positionHistory[positionHistory.length - 2];
@@ -541,7 +557,7 @@ export default function SandboxPage() {
   }
 
   async function rateMoves() {
-    if (editorMode || ratingLoading || engineThinking || savingGame || moveHistory.length === 0) return;
+    if (editorMode || ratingLoading || engineThinking || savingGame || pendingPromotion || moveHistory.length === 0) return;
     setRatingLoading(true);
     setRatingError("");
     setStatusMessage("");
@@ -644,7 +660,7 @@ export default function SandboxPage() {
   }
 
   async function saveGamePermanently() {
-    if (savingGame || ratingLoading || engineThinking || savedGameId !== null || moveHistory.length === 0) return;
+    if (savingGame || ratingLoading || engineThinking || pendingPromotion || savedGameId !== null || moveHistory.length === 0) return;
     setSavingGame(true);
     setSaveError("");
     setStatusMessage("");
@@ -671,6 +687,15 @@ export default function SandboxPage() {
       setSaveError(error instanceof Error ? error.message : "Die Partie konnte nicht gespeichert werden.");
     } finally {
       setSavingGame(false);
+    }
+  }
+
+  function completePromotion(promotion: "q" | "r" | "b" | "n") {
+    const pending = pendingPromotion;
+    if (!pending) return;
+    setPendingPromotion(null);
+    if (!executeMove(pending.from, pending.to, promotion)) {
+      setStatusMessage("Die Umwandlung konnte nicht ausgeführt werden. Bitte prüfe die Stellung.");
     }
   }
 
@@ -942,6 +967,40 @@ export default function SandboxPage() {
               />
               </div>
             </div>
+
+            {pendingPromotion && !editorMode && (
+              <div className="mx-auto mt-4 max-w-[680px] rounded-xl border border-amber-700/70 bg-amber-950/30 p-4">
+                <h3 className="text-sm font-semibold text-amber-200">Bauernumwandlung</h3>
+                <p className="mt-1 text-xs text-slate-300">
+                  Dein Bauer erreicht die letzte Reihe. Welche Figur soll daraus werden?
+                </p>
+                <div className="mt-3 grid grid-cols-4 gap-2">
+                  {(["q", "r", "b", "n"] as const).map((piece) => {
+                    const isWhite = new Chess(gameFen).turn() === "w";
+                    const glyph = PIECE_GLYPHS[isWhite ? piece.toUpperCase() : piece];
+                    const label = { q: "Dame", r: "Turm", b: "Läufer", n: "Springer" }[piece];
+                    return (
+                      <button
+                        key={piece}
+                        type="button"
+                        onClick={() => completePromotion(piece)}
+                        className="flex flex-col items-center justify-center rounded-lg border border-slate-700 bg-slate-900 px-2 py-3 text-slate-100 transition hover:border-emerald-500 hover:bg-emerald-950/40"
+                      >
+                        <span className="text-3xl leading-none">{glyph}</span>
+                        <span className="mt-2 text-xs font-semibold">{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPendingPromotion(null)}
+                  className="mt-3 text-xs text-slate-400 underline hover:text-white"
+                >
+                  Umwandlungszug abbrechen
+                </button>
+              </div>
+            )}
 
             {editorMode && (
               <div className="mx-auto mt-4 max-w-[680px] space-y-4 rounded-xl border border-amber-800/60 bg-amber-950/20 p-4">
@@ -1229,25 +1288,6 @@ export default function SandboxPage() {
                     onChange={(event) => setNodes(Math.max(10000, Math.min(100000000, Number(event.target.value) || 10000)))}
                     className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white" />
                 </label>
-              )}
-              {!engineTurn ? (
-                <label className="mt-3 block text-xs text-slate-400">
-                  Deine Bauernumwandlung
-                  <select
-                    value={promotionChoice}
-                    onChange={(event) => setPromotionChoice(event.target.value as "q" | "r" | "b" | "n")}
-                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
-                  >
-                    <option value="q">Dame</option>
-                    <option value="r">Turm</option>
-                    <option value="b">Läufer</option>
-                    <option value="n">Springer</option>
-                  </select>
-                </label>
-              ) : (
-                <p className="mt-3 rounded-lg border border-slate-700 bg-slate-950/60 p-3 text-xs text-slate-400">
-                  Stockfish wählt die Umwandlungsfigur eigenständig nach seiner berechneten besten Fortsetzung.
-                </p>
               )}
               <label className="mt-3 block text-xs text-slate-400">
                 Varianten anzeigen
