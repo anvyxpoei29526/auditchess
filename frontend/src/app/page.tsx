@@ -640,6 +640,7 @@ function moveIconFile(classification: string | null): string | null {
 export default function Home() {
   const [games, setGames] = useState<Game[]>([]);
   const [visibleGamesCount, setVisibleGamesCount] = useState(10);
+  const [gameNameFilter, setGameNameFilter] = useState("");
   const [showImportTools, setShowImportTools] = useState(false);
   const [selectedGameId, setSelectedGameId] = useState<number | null>(null);
   const [selectedGame, setSelectedGame] = useState<GameDetail | null>(null);
@@ -689,6 +690,9 @@ export default function Home() {
   const [chessComCount, setChessComCount] = useState(25);
   const [chessComPlayers, setChessComPlayers] = useState<string[]>([]);
   const [chessComCanRefresh, setChessComCanRefresh] = useState(false);
+  const [chessComStatusLoading, setChessComStatusLoading] = useState(false);
+  const [chessComExistingGames, setChessComExistingGames] = useState(0);
+  const [chessComImportedGames, setChessComImportedGames] = useState(0);
   const [chessComBusy, setChessComBusy] = useState<"import" | "refresh" | null>(null);
   const [reanalyzingGame, setReanalyzingGame] = useState(false);
   const [selectedGameReloadKey, setSelectedGameReloadKey] = useState(0);
@@ -696,6 +700,14 @@ export default function Home() {
   const fileInput = useRef<HTMLInputElement>(null);
   const analysisSequence = useRef(0);
   const deepLinkPlyRef = useRef<number | null>(null);
+
+  const normalizedGameNameFilter = gameNameFilter.trim().toLowerCase();
+  const filteredGames = games.filter((game) => {
+    if (!normalizedGameNameFilter) return true;
+    return [game.white, game.black, game.source_username ?? ""].some((name) =>
+      name.toLowerCase().includes(normalizedGameNameFilter)
+    );
+  });
 
   const resetBoardAnalysis = useCallback(() => {
     setAnalysisFen(null);
@@ -868,9 +880,17 @@ export default function Home() {
   useEffect(() => {
     const username = chessComUsername.trim();
 
-    if (!username) return;
+    if (!username) {
+      setChessComCanRefresh(false);
+      setChessComStatusLoading(false);
+      setChessComExistingGames(0);
+      setChessComImportedGames(0);
+      return;
+    }
 
     const controller = new AbortController();
+    setChessComStatusLoading(true);
+    setChessComCanRefresh(false);
 
     const timer = window.setTimeout(async () => {
       try {
@@ -884,14 +904,24 @@ export default function Home() {
 
         if (!response.ok) {
           setChessComCanRefresh(false);
+          setChessComExistingGames(0);
+          setChessComImportedGames(0);
           return;
         }
 
         const data = await response.json();
         setChessComCanRefresh(data.initialized === true);
+        setChessComExistingGames(Number(data.existing_games_count ?? 0));
+        setChessComImportedGames(Number(data.chesscom_games_count ?? 0));
       } catch {
         if (!controller.signal.aborted) {
           setChessComCanRefresh(false);
+          setChessComExistingGames(0);
+          setChessComImportedGames(0);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setChessComStatusLoading(false);
         }
       }
     }, 350);
@@ -1584,6 +1614,9 @@ export default function Home() {
                       const value = event.target.value;
                       setChessComUsername(value);
                       setChessComCanRefresh(false);
+                      setChessComStatusLoading(Boolean(value.trim()));
+                      setChessComExistingGames(0);
+                      setChessComImportedGames(0);
 
                       try {
                         window.localStorage.setItem(
@@ -1604,6 +1637,27 @@ export default function Home() {
                       <option key={player} value={player} />
                     ))}
                   </datalist>
+
+                  {chessComStatusLoading && (
+                    <p className="mt-2 text-[11px] text-slate-400">
+                      Prüfe, ob bereits Partien für diesen Spieler vorliegen ...
+                    </p>
+                  )}
+
+                  {!chessComStatusLoading && chessComUsername.trim() && chessComExistingGames > 0 && (
+                    <p className="mt-2 text-[11px] leading-5 text-emerald-300">
+                      {chessComExistingGames} bereits vorhandene Partie(n) mit diesem Spielernamen gefunden.
+                      {chessComCanRefresh
+                        ? ` Davon stammen ${chessComImportedGames} aus einem Chess.com-Import; neue Partien können aktualisiert werden.`
+                        : " Für die automatische Aktualisierung ist zunächst ein Chess.com-Erstimport erforderlich."}
+                    </p>
+                  )}
+
+                  {!chessComStatusLoading && chessComUsername.trim() && chessComExistingGames === 0 && (
+                    <p className="mt-2 text-[11px] text-slate-500">
+                      Noch keine lokal gespeicherten Partien für diesen Spielernamen gefunden.
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -1702,6 +1756,29 @@ export default function Home() {
                 </button>
               </div>
 
+              <div className="mt-4">
+                <label
+                  htmlFor="game-name-filter"
+                  className="mb-1 block text-xs font-medium text-slate-400"
+                >
+                  Partien nach Spielernamen filtern
+                </label>
+                <input
+                  id="game-name-filter"
+                  type="search"
+                  value={gameNameFilter}
+                  onChange={(event) => {
+                    setGameNameFilter(event.target.value);
+                    setVisibleGamesCount(10);
+                  }}
+                  placeholder="Name von Weiß oder Schwarz"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none transition focus:border-emerald-500"
+                />
+                <p className="mt-1 text-[10px] text-slate-500">
+                  {filteredGames.length} von {games.length} geladenen Partien
+                </p>
+              </div>
+
               <div className="mt-4 space-y-2">
 
                 {loading && (
@@ -1710,13 +1787,15 @@ export default function Home() {
                   </p>
                 )}
 
-                {!loading && games.length === 0 && (
+                {!loading && filteredGames.length === 0 && (
                   <p className="text-sm text-slate-500">
-                    Noch keine Partien importiert.
+                    {normalizedGameNameFilter
+                      ? `Keine Partien für „${gameNameFilter.trim()}“ gefunden.`
+                      : "Noch keine Partien importiert."}
                   </p>
                 )}
 
-                {games.slice(0, visibleGamesCount).map((game) => (
+                {filteredGames.slice(0, visibleGamesCount).map((game) => (
                   <button
                     key={game.id}
                     onClick={() => selectGame(game.id)}
@@ -1764,17 +1843,17 @@ export default function Home() {
                   </button>
                 ))}
 
-                {games.length > 10 && (
+                {filteredGames.length > 10 && (
                   <div className="flex items-center justify-between gap-3 pt-2">
                     <span className="text-[10px] text-slate-500">
-                      {Math.min(visibleGamesCount, games.length)} von {games.length} Partien
+                      {Math.min(visibleGamesCount, filteredGames.length)} von {filteredGames.length} Partien
                     </span>
-                    {visibleGamesCount < games.length ? (
+                    {visibleGamesCount < filteredGames.length ? (
                       <button
                         type="button"
                         onClick={() =>
                           setVisibleGamesCount((count) =>
-                            Math.min(games.length, count + 10)
+                            Math.min(filteredGames.length, count + 10)
                           )
                         }
                         className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-300 transition hover:bg-slate-800"
