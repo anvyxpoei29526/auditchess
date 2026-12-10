@@ -1278,6 +1278,11 @@ export default function PlayersPage() {
                 </span>
               </div>
 
+              <details className="mt-5 rounded-2xl border border-slate-800 bg-[#0b1423] p-4">
+                <summary className="cursor-pointer text-sm font-semibold text-slate-300 hover:text-white">
+                  Fehlerbeispiele und Lösungen anzeigen ({report.learning_examples.length})
+                </summary>
+                <div className="mt-4">
               {report.learning_examples.length === 0 ? (
                 <p className="mt-6 rounded-xl border border-dashed border-slate-700 p-5 text-sm text-slate-500">
                   Noch keine kritischen Spielerzüge mit verwertbarer Engine-Empfehlung vorhanden.
@@ -1356,6 +1361,8 @@ export default function PlayersPage() {
                   ))}
                 </div>
               )}
+                </div>
+              </details>
 
               <details className="mt-5 rounded-2xl border border-slate-800 bg-[#0b1423] p-4">
                 <summary className="cursor-pointer text-sm font-semibold text-slate-300 hover:text-white">
