@@ -910,9 +910,11 @@ export default function Home() {
         }
 
         const data = await response.json();
-        setChessComCanRefresh(data.initialized === true);
-        setChessComExistingGames(Number(data.existing_games_count ?? 0));
-        setChessComImportedGames(Number(data.chesscom_games_count ?? 0));
+        const existingGamesCount = Number(data.existing_games_count ?? 0);
+        const importedGamesCount = Number(data.chesscom_games_count ?? 0);
+        setChessComCanRefresh(data.initialized === true || existingGamesCount > 0);
+        setChessComExistingGames(existingGamesCount);
+        setChessComImportedGames(importedGamesCount);
       } catch {
         if (!controller.signal.aborted) {
           setChessComCanRefresh(false);
@@ -1049,6 +1051,25 @@ export default function Home() {
       }
 
       await refreshGames();
+
+      setChessComStatusLoading(true);
+      try {
+        const statusResponse = await fetch(
+          `${API}/api/chesscom/status/${encodeURIComponent(username)}`,
+          { cache: "no-store" }
+        );
+        if (statusResponse.ok) {
+          const statusData = await statusResponse.json();
+          const existingGamesCount = Number(statusData.existing_games_count ?? 0);
+          setChessComExistingGames(existingGamesCount);
+          setChessComImportedGames(Number(statusData.chesscom_games_count ?? 0));
+          setChessComCanRefresh(statusData.initialized === true || existingGamesCount > 0);
+        }
+      } catch {
+        // Die erfolgreiche Synchronisierung bleibt auch ohne Status-Nachladen gültig.
+      } finally {
+        setChessComStatusLoading(false);
+      }
 
       if (Array.isArray(result.games) && result.games.length > 0) {
         goToPly(0);
@@ -1647,9 +1668,9 @@ export default function Home() {
                   {!chessComStatusLoading && chessComUsername.trim() && chessComExistingGames > 0 && (
                     <p className="mt-2 text-[11px] leading-5 text-emerald-300">
                       {chessComExistingGames} bereits vorhandene Partie(n) mit diesem Spielernamen gefunden.
-                      {chessComCanRefresh
+                      {chessComImportedGames > 0
                         ? ` Davon stammen ${chessComImportedGames} aus einem Chess.com-Import; neue Partien können aktualisiert werden.`
-                        : " Für die automatische Aktualisierung ist zunächst ein Chess.com-Erstimport erforderlich."}
+                        : " Vorhandene Partien werden beim ersten Abgleich mit Chess.com verknüpft, sofern ihre PGN die Chess.com-Spieladresse enthält."}
                     </p>
                   )}
 
@@ -1692,7 +1713,7 @@ export default function Home() {
                 >
                   {chessComBusy === "import"
                     ? "Lade Partien ..."
-                    : chessComCanRefresh
+                    : chessComImportedGames > 0
                       ? `Letzte ${chessComCount} Partien ergänzen`
                       : `Letzte ${chessComCount} Partien herunterladen`}
                 </button>
