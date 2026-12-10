@@ -138,18 +138,6 @@ def _material_loss_from_line(
                 and not event["attacker_recaptured"]
             )
         ]
-        if not lasting_losses:
-            lasting_losses = [
-                event for event in capture_events
-                if (
-                    event["capturing_color"] != mover
-                    and event["victim_color"] == mover
-                    and event["victim_type"] in {
-                        chess.KNIGHT, chess.BISHOP, chess.ROOK, chess.QUEEN
-                    }
-                )
-            ]
-
         if lasting_losses:
             strongest = max(
                 lasting_losses,
@@ -165,6 +153,11 @@ def _material_loss_from_line(
 
 def _format_pawns(cp: int) -> str:
     return f"{abs(cp) / 100:.1f}".replace(".", ",")
+
+
+def _format_signed_pawns(cp: int) -> str:
+    """Bewahrt das Vorzeichen der Stellungsbewertung aus Spielersicht."""
+    return f"{cp / 100:+.1f}".replace(".", ",")
 
 
 def build_move_explanation(
@@ -194,8 +187,9 @@ def build_move_explanation(
 
     if best_move_san and best_move_san != played_move_san:
         parts.append(
-            f"Die bessere Möglichkeit war {side_prefix} {best_move_san}. "
-            f"Mit {played} hast du diese Fortsetzung ausgelassen."
+            f"Bessere Möglichkeit wäre {side_prefix} {best_move_san} gewesen. "
+            f"Mit {played} hast du stattdessen eine deutlich schwächere "
+            "Fortsetzung gewählt."
         )
     else:
         parts.append(f"Nach {played} verschlechtert sich deine Stellung deutlich.")
@@ -270,8 +264,8 @@ def build_move_explanation(
         and after_cp_for_mover is not None
         and after_mate_for_mover is None
     ):
-        before = _format_pawns(before_cp_for_mover)
-        after = _format_pawns(after_cp_for_mover)
+        before = _format_signed_pawns(before_cp_for_mover)
+        after = _format_signed_pawns(after_cp_for_mover)
         parts.append(
             f"Die Bewertung aus deiner Sicht fällt dabei von etwa "
             f"{before} auf {after} Bauern."
