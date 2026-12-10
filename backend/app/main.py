@@ -1,6 +1,8 @@
 import io
 import json
 import os
+import threading
+from collections import OrderedDict
 import re
 import uuid
 from datetime import datetime, timezone
@@ -37,6 +39,12 @@ from app.database import Base, engine, SessionLocal
 from app.models import Game, MoveAnalysis, TacticalFinding, PuzzleProgress
 
 from sqlalchemy import text, func, or_
+
+
+# Kurzlebiger Prozessspeicher für bereits berechnete Sandbox-Stellungen.
+_SEQUENCE_ANALYSIS_CACHE: OrderedDict[tuple, dict] = OrderedDict()
+_SEQUENCE_ANALYSIS_CACHE_LOCK = threading.Lock()
+_SEQUENCE_ANALYSIS_CACHE_MAX = 2048
 
 
 class PositionAnalysisRequest(BaseModel):
@@ -1769,12 +1777,32 @@ def analyze_position_sequence(request: PositionSequenceAnalysisRequest):
                     position_infos.append(None)
                     continue
 
-                info = analyse_primary_line(
-                    stockfish,
-                    board,
-                    search_limit,
+                cache_key = (
+                    board.fen(),
+                    request.limit_mode,
+                    request.seconds if request.limit_mode == "time" else None,
+                    request.depth if request.limit_mode == "depth" else None,
+                    request.nodes if request.limit_mode == "nodes" else None,
                     request.multipv,
                 )
+                with _SEQUENCE_ANALYSIS_CACHE_LOCK:
+                    info = _SEQUENCE_ANALYSIS_CACHE.get(cache_key)
+                    if info is not None:
+                        _SEQUENCE_ANALYSIS_CACHE.move_to_end(cache_key)
+
+                if info is None:
+                    info = analyse_primary_line(
+                        stockfish,
+                        board,
+                        search_limit,
+                        request.multipv,
+                    )
+                    with _SEQUENCE_ANALYSIS_CACHE_LOCK:
+                        _SEQUENCE_ANALYSIS_CACHE[cache_key] = info
+                        _SEQUENCE_ANALYSIS_CACHE.move_to_end(cache_key)
+                        while len(_SEQUENCE_ANALYSIS_CACHE) > _SEQUENCE_ANALYSIS_CACHE_MAX:
+                            _SEQUENCE_ANALYSIS_CACHE.popitem(last=False)
+
                 score = info.get("score")
                 score_white = score.pov(chess.WHITE) if score is not None else None
                 pv = info.get("pv") or []
