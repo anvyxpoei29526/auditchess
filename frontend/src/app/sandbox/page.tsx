@@ -568,7 +568,6 @@ export default function SandboxPage() {
       setMoveRatings([]);
       setRatingError("");
       clearMoveExplanations();
-      clearMoveExplanations();
       setSavedGameId(null);
       setSaveError("");
       setEditorMode(false);
@@ -631,7 +630,6 @@ export default function SandboxPage() {
     setMoveRatings([]);
     setRatingError("");
     clearMoveExplanations();
-    clearMoveExplanations();
     setSavedGameId(null);
     setSaveError("");
     setEditorMode(false);
@@ -672,7 +670,6 @@ export default function SandboxPage() {
     setMoveHistory((current) => current.slice(0, -pliesToUndo));
     setMoveRatings([]);
     setRatingError("");
-    clearMoveExplanations();
     clearMoveExplanations();
     setSavedGameId(null);
     setSaveError("");
