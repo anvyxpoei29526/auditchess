@@ -1957,9 +1957,9 @@ export default function Home() {
                     <div className="mt-1 text-xs text-slate-400">
                       {game.result} · {gameResultLabel(game.result)} · {game.game_date ?? "Kein Datum"}
                     </div>
-                    {terminationLabel(game.termination) && (
+                    {(terminationLabel(game.termination) || (game.result !== "*" ? "Endgrund nicht in PGN enthalten" : null)) && (
                       <div className="mt-1 text-[11px] font-medium text-amber-300">
-                        Partieende: {terminationLabel(game.termination)}
+                        Partieende: {terminationLabel(game.termination) ?? "Endgrund nicht in PGN enthalten"}
                       </div>
                     )}
 
@@ -2052,9 +2052,9 @@ export default function Home() {
                     <p className="mt-1 text-xs text-slate-400">
                       {selectedGame.event ?? "Schachpartie"} · {selectedGame.result} · {gameResultLabel(selectedGame.result)}
                     </p>
-                    {terminationLabel(selectedGame.termination) && (
+                    {(terminationLabel(selectedGame.termination) || (selectedGame.result !== "*" ? "Endgrund nicht in PGN enthalten" : null)) && (
                       <p className="mt-1 text-xs font-medium text-amber-300">
-                        Partieende: {terminationLabel(selectedGame.termination)}
+                        Partieende: {terminationLabel(selectedGame.termination) ?? "Endgrund nicht in PGN enthalten"}
                       </p>
                     )}
 
