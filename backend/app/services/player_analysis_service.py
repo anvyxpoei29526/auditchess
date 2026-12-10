@@ -169,7 +169,7 @@ def build_weakness_report(
             "Drohungen beider Seiten prüfen. Danach mindestens zwei "
             "Kandidatenzüge samt gegnerischer Antwort berechnen."
         ),
-        1.15,
+        1.45,
     )
 
     severe_errors = (
