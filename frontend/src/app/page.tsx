@@ -668,6 +668,10 @@ export default function Home() {
 
   const [selectedSquare, setSelectedSquare] = useState<string | null>(null);
   const [legalTargets, setLegalTargets] = useState<string[]>([]);
+  const [pendingPromotion, setPendingPromotion] = useState<{
+    from: string;
+    to: string;
+  } | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
@@ -702,6 +706,7 @@ export default function Home() {
     setPositionAnalysisError("");
     setSelectedSquare(null);
     setLegalTargets([]);
+    setPendingPromotion(null);
   }, []);
 
   const goToPly = useCallback(
@@ -1183,7 +1188,8 @@ export default function Home() {
 
   const executeAnalysisMove = (
     sourceSquare: string,
-    targetSquare: string
+    targetSquare: string,
+    promotion?: "q" | "r" | "b" | "n"
   ): boolean => {
     try {
       const chess = new Chess(boardFen);
@@ -1223,13 +1229,26 @@ export default function Home() {
         nextGameMove?.best_move_uci ??
         null;
 
+      const movingPiece = chess.get(sourceSquare as Square);
+      const isPromotion =
+        movingPiece?.type === "p"
+        && (targetSquare[1] === "1" || targetSquare[1] === "8");
+
+      if (isPromotion && !promotion) {
+        setPendingPromotion({ from: sourceSquare, to: targetSquare });
+        setSelectedSquare(null);
+        setLegalTargets([]);
+        return false;
+      }
+
       const playedMove = chess.move({
         from: sourceSquare,
         to: targetSquare,
-        promotion: "q",
+        ...(isPromotion && promotion ? { promotion } : {}),
       });
 
       if (!playedMove) return false;
+      setPendingPromotion(null);
 
       const uci =
         playedMove.from +
@@ -1264,11 +1283,19 @@ export default function Home() {
   const handlePieceDrop = (
     { sourceSquare, targetSquare }: PieceDropHandlerArgs
   ): boolean => {
-    if (!targetSquare) return false;
+    if (!targetSquare || pendingPromotion) return false;
     return executeAnalysisMove(sourceSquare, targetSquare);
   };
 
+  const completePromotion = (promotion: "q" | "r" | "b" | "n") => {
+    if (!pendingPromotion) return;
+    const pending = pendingPromotion;
+    setPendingPromotion(null);
+    executeAnalysisMove(pending.from, pending.to, promotion);
+  };
+
   const handleSquareClick = ({ square }: SquareHandlerArgs) => {
+    if (pendingPromotion) return;
     const chess = new Chess(boardFen);
 
     if (selectedSquare === square) {
@@ -2015,7 +2042,7 @@ export default function Home() {
                             options={{
                               position: boardFen,
                               boardOrientation: userColor,
-                              allowDragging: true,
+                              allowDragging: !pendingPromotion,
                               showNotation: true,
                               onPieceDrop: handlePieceDrop,
                               onSquareClick: handleSquareClick,
@@ -2035,6 +2062,37 @@ export default function Home() {
                                           : "left-1/2 top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 bg-emerald-500/70 shadow"
                                       }`}
                                     />
+                           {pendingPromotion && (
+                             <div className="mt-3 rounded-xl border border-emerald-800/70 bg-emerald-950/30 p-3">
+                               <p className="text-sm font-semibold text-emerald-200">
+                                 Wähle die Umwandlungsfigur
+                               </p>
+                               <div className="mt-2 grid grid-cols-4 gap-2">
+                                 {([
+                                   ["q", "Dame"],
+                                   ["r", "Turm"],
+                                   ["b", "Läufer"],
+                                   ["n", "Springer"],
+                                 ] as const).map(([promotion, label]) => (
+                                   <button
+                                     key={promotion}
+                                     type="button"
+                                     onClick={() => completePromotion(promotion)}
+                                     className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-2 text-sm text-slate-200 transition hover:border-emerald-500 hover:text-emerald-200"
+                                   >
+                                     {label}
+                                   </button>
+                                 ))}
+                               </div>
+                               <button
+                                 type="button"
+                                 onClick={() => setPendingPromotion(null)}
+                                 className="mt-2 text-xs text-slate-500 transition hover:text-slate-300"
+                               >
+                                 Abbrechen
+                               </button>
+                             </div>
+                           )}
                                   )}
 
                                   {square === lastMoveMarkerSquare &&
