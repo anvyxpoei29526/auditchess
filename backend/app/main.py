@@ -33,7 +33,7 @@ from sqlalchemy.orm import Session
 from app.database import Base, engine, SessionLocal
 from app.models import Game, MoveAnalysis, TacticalFinding, PuzzleProgress
 
-from sqlalchemy import text, func
+from sqlalchemy import text, func, or_
 
 
 class PositionAnalysisRequest(BaseModel):
@@ -517,19 +517,44 @@ async def import_game(
 
 
 
-def normalize_chesscom_username(value: str) -> str:
-    username = value.strip()
+CHESSCOM_USERNAME_ALIASES = {
+    # Häufige PGN-Schreibweise des Spielers Magnus Carlsen.
+    "carlsen,m": "magnuscarlsen",
+    "carlsen, m": "magnuscarlsen",
+    "magnus carlsen": "magnuscarlsen",
+}
 
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,25}", username):
+
+def normalize_chesscom_username(value: str) -> str:
+    raw_value = value.strip()
+    alias_key = " ".join(raw_value.casefold().split())
+    username = CHESSCOM_USERNAME_ALIASES.get(alias_key, raw_value).strip().lower()
+
+    if not re.fullmatch(r"[a-z0-9_-]{1,25}", username):
         raise HTTPException(
             status_code=400,
             detail=(
-                "Der Chess.com-Benutzername darf nur Buchstaben, "
-                "Ziffern, Bindestriche und Unterstriche enthalten."
+                "Bitte gib einen gültigen Chess.com-Benutzernamen ein. "
+                "Die PGN-Schreibweise „Carlsen,M“ wird als "
+                "„magnuscarlsen“ erkannt."
             ),
         )
 
     return username
+
+
+def chesscom_player_name_variants(username: str) -> list[str]:
+    variants = {username.casefold()}
+
+    if username == "magnuscarlsen":
+        variants.update({
+            "magnus carlsen",
+            "carlsen,m",
+            "carlsen, m",
+            "magnuscarlsen",
+        })
+
+    return sorted(variants)
 
 
 def fetch_chesscom_json(url: str) -> dict:
@@ -594,7 +619,8 @@ def fetch_chesscom_json(url: str) -> dict:
 
 
 def fetch_chesscom_archives(username: str) -> list[str]:
-    encoded = quote(username, safe="")
+    # Chess.com erwartet den Benutzernamen in API-Pfaden kleingeschrieben.
+    encoded = quote(username.lower(), safe="")
     url = f"https://api.chess.com/pub/player/{encoded}/games/archives"
     data = fetch_chesscom_json(url)
 
@@ -924,15 +950,41 @@ def get_chesscom_status(
         db.query(func.max(Game.external_end_time))
         .filter(
             Game.source == "chess.com",
-            func.lower(Game.source_username) == username.lower(),
+            func.lower(Game.source_username) == username,
         )
         .scalar()
+    )
+
+    source_game_count = (
+        db.query(func.count(Game.id))
+        .filter(
+            Game.source == "chess.com",
+            func.lower(Game.source_username) == username,
+        )
+        .scalar()
+        or 0
+    )
+
+    name_variants = chesscom_player_name_variants(username)
+    existing_games_count = (
+        db.query(func.count(Game.id))
+        .filter(
+            or_(
+                func.lower(Game.source_username) == username,
+                func.lower(Game.white).in_(name_variants),
+                func.lower(Game.black).in_(name_variants),
+            )
+        )
+        .scalar()
+        or 0
     )
 
     return {
         "username": username,
         "initialized": last_end_time is not None,
         "last_game_end_time": last_end_time,
+        "chesscom_games_count": int(source_game_count),
+        "existing_games_count": int(existing_games_count),
     }
 
 
