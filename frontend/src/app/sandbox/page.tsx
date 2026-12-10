@@ -1094,6 +1094,11 @@ export default function SandboxPage() {
                   </button>
                   {ratingError && <span className="text-xs text-red-300">{ratingError}</span>}
                 </div>
+                {moveRatings.length > 0 && (
+                  <p className="mt-2 text-[10px] leading-5 text-slate-500">
+                    ★ Bester Zug · ✓ Sehr gut · ! Gut · ?! Ungenau · ? Fehler · ?? Patzer
+                  </p>
+                )}
               </div>
             )}
 
