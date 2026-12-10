@@ -906,12 +906,20 @@ def store_chesscom_games(
             continue
 
         already_imported = (
-            db.query(Game.id)
+            db.query(Game)
             .filter(Game.external_id == external_id)
             .first()
         )
 
         if already_imported:
+            # Ältere Imports können die Endursache noch nicht enthalten.
+            # Beim nächsten Chess.com-Abgleich wird sie nachgetragen.
+            if remote_termination and already_imported.termination != remote_termination:
+                already_imported.termination = remote_termination
+                try:
+                    db.commit()
+                except Exception:
+                    db.rollback()
             duplicate_count += 1
             continue
 
