@@ -124,7 +124,9 @@ def analyse_primary_line(
     if isinstance(infos, list):
         if not infos:
             raise RuntimeError("Stockfish lieferte keine Analysevariante.")
-        return infos[0]
+        primary = dict(infos[0])
+        primary["_multipv_lines"] = infos
+        return primary
     if not infos:
         raise RuntimeError("Stockfish lieferte keine Analysevariante.")
     return infos
