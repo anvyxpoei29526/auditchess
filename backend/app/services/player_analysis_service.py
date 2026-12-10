@@ -103,6 +103,248 @@ def _game_chronology_timestamp(game: Game) -> float:
     return 0.0
 
 
+
+def build_weakness_report(
+    classification_counts: dict,
+    phase_breakdown: list[dict],
+    quality_moves: int,
+    completed_games: int,
+) -> dict:
+    """Leitet vorsichtige, belegte Lernschwerpunkte aus eigenen Zügen ab."""
+    quality_sample = max(0, int(quality_moves or 0))
+    game_sample = max(0, int(completed_games or 0))
+    weaknesses = []
+
+    def add_weakness(
+        key: str,
+        title: str,
+        evidence_count: int,
+        rate: float | None,
+        summary: str,
+        recommendation: str,
+        severity_weight: float = 1.0,
+    ) -> None:
+        if evidence_count <= 0:
+            return
+
+        measured_rate = (
+            float(rate)
+            if rate is not None
+            else (
+                evidence_count / quality_sample * 100
+                if quality_sample else 0.0
+            )
+        )
+        level = (
+            "hoch" if measured_rate >= 15
+            else "mittel" if measured_rate >= 7
+            else "beobachten"
+        )
+        weaknesses.append({
+            "key": key,
+            "title": title,
+            "level": level,
+            "evidence_count": int(evidence_count),
+            "error_rate_percent": round(measured_rate, 1),
+            "summary": summary,
+            "recommendation": recommendation,
+            "_priority": measured_rate * severity_weight,
+        })
+
+    missed_chances = (
+        int(classification_counts.get("miss", 0) or 0)
+        + int(classification_counts.get("missed_mate", 0) or 0)
+    )
+    add_weakness(
+        "tactical_opportunities",
+        "Taktische Chancen und Mattmöglichkeiten",
+        missed_chances,
+        None,
+        (
+            f"{missed_chances} verpasste taktische Chancen oder Mattmöglichkeiten "
+            "wurden in den ausgewerteten eigenen Zügen erkannt."
+        ),
+        (
+            "Vor jedem Zug zuerst Schachgebote, Schlagzüge und unmittelbare "
+            "Drohungen beider Seiten prüfen. Danach mindestens zwei "
+            "Kandidatenzüge samt gegnerischer Antwort berechnen."
+        ),
+        1.15,
+    )
+
+    severe_errors = (
+        int(classification_counts.get("blunder", 0) or 0)
+        + int(classification_counts.get("mistake", 0) or 0)
+    )
+    add_weakness(
+        "calculation_accuracy",
+        "Schwere Rechenfehler",
+        severe_errors,
+        None,
+        (
+            f"{severe_errors} eigene Züge wurden als Fehler oder Patzer "
+            "eingestuft."
+        ),
+        (
+            "Bei kritischen Stellungen die gegnerischen Schachgebote, "
+            "Schlagzüge und direkten Angriffe zuerst durchrechnen; erst "
+            "danach den eigenen Plan wählen."
+        ),
+        1.1,
+    )
+
+    inaccuracies = int(classification_counts.get("inaccuracy", 0) or 0)
+    add_weakness(
+        "move_precision",
+        "Zuggenauigkeit",
+        inaccuracies,
+        None,
+        f"{inaccuracies} eigene Züge wurden als Ungenauigkeit eingestuft.",
+        (
+            "Vor dem Ziehen kurz prüfen, welche Figur durch den Zug "
+            "schlechter steht und welche gegnerische Antwort den eigenen "
+            "Plan am stärksten stört."
+        ),
+        0.85,
+    )
+
+    for phase in phase_breakdown:
+        phase_moves = int(phase.get("quality_moves", 0) or 0)
+        phase_errors = int(phase.get("error_moves", 0) or 0)
+        rate = phase.get("error_rate_percent")
+        # Kleine Teilmengen werden nicht als verlässliche Phasenschwäche ausgegeben.
+        if phase_moves < 8 or phase_errors <= 0 or rate is None:
+            continue
+        phase_key = str(phase.get("phase") or "phase")
+        phase_label = str(phase.get("label") or PHASE_LABELS.get(phase_key, "Spielphase"))
+        add_weakness(
+            f"phase_{phase_key}",
+            f"{phase_label}: Fehlerquote",
+            phase_errors,
+            float(rate),
+            (
+                f"In der {phase_label.lower()} traten {phase_errors} kritische "
+                f"Züge bei {phase_moves} auswertbaren eigenen Zügen auf."
+            ),
+            (
+                f"Die {phase_label.lower()} gezielt nachspielen. Vor allem "
+                "Stellungen vor kritischen Zügen erneut aufbauen und die "
+                "Kandidatenzüge ohne Engine-Hilfe vergleichen."
+            ),
+            1.0,
+        )
+
+    weaknesses.sort(
+        key=lambda item: (
+            item["_priority"],
+            item["evidence_count"],
+            item["title"],
+        ),
+        reverse=True,
+    )
+    for item in weaknesses:
+        item.pop("_priority", None)
+
+    if quality_sample >= 200 and game_sample >= 10:
+        data_quality = "belastbar"
+        data_quality_label = "Gute Datenbasis"
+    elif quality_sample >= 50 and game_sample >= 3:
+        data_quality = "vorläufig"
+        data_quality_label = "Vorläufige Datenbasis"
+    else:
+        data_quality = "gering"
+        data_quality_label = "Noch geringe Datenbasis"
+
+    if weaknesses:
+        summary = (
+            f"Die stärksten Hinweise beruhen auf {quality_sample} "
+            f"auswertbaren eigenen Zügen aus {game_sample} abgeschlossenen Partien."
+        )
+    else:
+        summary = (
+            "Aus den bisher klassifizierten Zügen lässt sich noch keine "
+            "wiederkehrende Schwäche sicher ableiten."
+        )
+
+    return {
+        "data_quality": data_quality,
+        "data_quality_label": data_quality_label,
+        "completed_games": game_sample,
+        "quality_moves": quality_sample,
+        "summary": summary,
+        "weaknesses": weaknesses[:3],
+    }
+
+
+def build_training_plan(weakness_report: dict) -> dict:
+    """Erstellt einen umsetzbaren Wochenplan aus dem wichtigsten Lernhinweis."""
+    weaknesses = weakness_report.get("weaknesses", [])
+    primary = weaknesses[0] if weaknesses else None
+
+    if primary:
+        focus = primary["title"]
+        focus_detail = primary["recommendation"]
+    else:
+        focus = "Rechendisziplin und Zugkontrolle"
+        focus_detail = (
+            "Arbeite bei jeder kritischen Stellung die gegnerischen "
+            "Schachgebote, Schlagzüge und Drohungen systematisch durch."
+        )
+
+    tasks = [
+        {
+            "id": "personal_puzzles",
+            "title": "Eigene Fehlerstellungen lösen",
+            "frequency": "3 Einheiten je Woche",
+            "target": "5 Aufgaben je Einheit",
+            "description": (
+                "Nutze den persönlichen Taktiktrainer. Ziehe erst, wenn "
+                "Du die gegnerische Antwort und den taktischen Grund geprüft hast."
+            ),
+            "minutes": 15,
+        },
+        {
+            "id": "focus_training",
+            "title": f"Schwerpunkt: {focus}",
+            "frequency": "2 Einheiten je Woche",
+            "target": "15 Minuten je Einheit",
+            "description": focus_detail,
+            "minutes": 15,
+        },
+        {
+            "id": "game_review",
+            "title": "Eine Partie nachbesprechen",
+            "frequency": "1 Einheit je Woche",
+            "target": "1 abgeschlossene Partie",
+            "description": (
+                "Öffne drei kritische Stellen Deiner jüngsten Partie und "
+                "finde zunächst ohne Engine einen besseren Plan."
+            ),
+            "minutes": 20,
+        },
+        {
+            "id": "weekly_review",
+            "title": "Wochenrückblick",
+            "frequency": "1 Einheit je Woche",
+            "target": "Die Entwicklung prüfen",
+            "description": (
+                "Vergleiche Fehlerquote und gelöste eigene Aufgaben mit "
+                "der Vorwoche. Behalte den Schwerpunkt nur bei, wenn die "
+                "Fehler weiterhin gehäuft auftreten."
+            ),
+            "minutes": 10,
+        },
+    ]
+
+    return {
+        "period_days": 7,
+        "weekly_puzzle_target": 15,
+        "focus": focus,
+        "focus_detail": focus_detail,
+        "tasks": tasks,
+    }
+
+
 def build_player_intelligence(
     db: Session,
     player_name: str,
@@ -540,6 +782,14 @@ def build_player_intelligence(
             "evaluation_loss_cp": move.evaluation_loss_cp,
         })
 
+    weakness_report = build_weakness_report(
+        classification_counts,
+        phase_breakdown,
+        quality_moves,
+        len(completed_games),
+    )
+    training_plan = build_training_plan(weakness_report)
+
     status_counts = Counter(
         game.status or "unknown"
         for game in player_games
@@ -582,6 +832,8 @@ def build_player_intelligence(
             "examples": tactical_examples,
         },
         "phase_breakdown": phase_breakdown,
+        "weakness_report": weakness_report,
+        "training_plan": training_plan,
         "learning_examples": learning_examples,
         "game_trend": game_trend,
         "notes": [
