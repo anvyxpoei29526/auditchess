@@ -236,8 +236,8 @@ def build_move_explanation(
             parts.append(
                 f"In der besten Fortsetzung gewinnt der Gegner mit "
                 f"{capture['capture_san']} deinen {piece_name} auf "
-                f"{capture['victim_square']}. Der Schlagende wird in der "
-                f"geprüften Variante nicht zurückgewonnen; du bleibst "
+                f"{capture['victim_square']}. Der schlagende Stein bleibt "
+                f"in dieser Hauptvariante auf dem Brett; du bleibst "
                 f"insgesamt ungefähr {material_amount} Bauern an Material zurück."
             )
         else:
