@@ -25,6 +25,7 @@ class Game(Base):
     white: Mapped[str] = mapped_column(String(120), default="Unknown")
     black: Mapped[str] = mapped_column(String(120), default="Unknown")
     result: Mapped[str] = mapped_column(String(20), default="*")
+    termination: Mapped[str | None] = mapped_column(String(80), nullable=True)
 
     event: Mapped[str | None] = mapped_column(String(255), nullable=True)
     game_date: Mapped[str | None] = mapped_column(String(30), nullable=True)
