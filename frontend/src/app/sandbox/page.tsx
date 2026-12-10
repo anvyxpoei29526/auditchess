@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import Image from "next/image";
 import Link from "next/link";
 import { Chess, type Square } from "chess.js";
 import type { PieceDropHandlerArgs, SquareHandlerArgs } from "react-chessboard";
@@ -67,11 +68,54 @@ type SequencePosition = {
 };
 
 type MoveRating = {
-  symbol: string;
+  classification: string;
   label: string;
   loss_cp: number | null;
-  best: boolean;
+  best_move_san: string | null;
+  opponent_best_move_san: string | null;
+  evaluation_before_cp: number | null;
+  evaluation_after_cp: number | null;
+  mate_before_white: number | null;
+  mate_after_white: number | null;
 };
+
+const MOVE_ICON_FILES: Record<string, string> = {
+  book: "book",
+  brilliant: "brilliant",
+  great: "great",
+  best: "best",
+  excellent: "excellent",
+  good: "good",
+  inaccuracy: "inaccuracy",
+  mistake: "mistake",
+  blunder: "blunder",
+  missed_mate: "miss",
+  forced_loss: "miss",
+  miss: "miss",
+};
+
+function moveIconFile(classification: string | null | undefined): string | null {
+  return classification ? MOVE_ICON_FILES[classification] ?? null : null;
+}
+
+function classificationLabel(classification: string): string {
+  const labels: Record<string, string> = {
+    book: "Eröffnungszug",
+    brilliant: "Brillanter Zug",
+    great: "Großartiger Zug",
+    best: "Bester Zug",
+    excellent: "Ausgezeichneter Zug",
+    good: "Guter Zug",
+    inaccuracy: "Ungenauigkeit",
+    mistake: "Fehler",
+    blunder: "Patzer",
+    missed_mate: "Matt verpasst",
+    miss: "Gewinnchance verpasst",
+    forced_loss: "Bereits verlorene Stellung",
+    unclassified: "Nicht bewertet",
+  };
+  return labels[classification] ?? classification;
+}
 
 function evaluationWhitePercent(cp: number | null, mate: number | null): number {
   if (mate !== null) return mate > 0 ? 100 : mate < 0 ? 0 : 50;
@@ -79,23 +123,6 @@ function evaluationWhitePercent(cp: number | null, mate: number | null): number 
   return Math.max(3, Math.min(97, 50 + 47 * Math.tanh(cp / 450)));
 }
 
-function whiteCentipawns(cp: number | null, mate: number | null): number | null {
-  if (mate !== null) {
-    if (mate === 0) return 30000;
-    return Math.sign(mate) * (30000 - Math.min(100, Math.abs(mate)) * 10);
-  }
-  return cp;
-}
-
-function classifySandboxMove(lossCp: number | null, best: boolean): MoveRating {
-  if (best) return { symbol: "★", label: "Bester Zug", loss_cp: 0, best: true };
-  if (lossCp === null) return { symbol: "–", label: "Nicht bewertbar", loss_cp: null, best: false };
-  if (lossCp <= 10) return { symbol: "✓", label: "Sehr gut", loss_cp: lossCp, best: false };
-  if (lossCp <= 35) return { symbol: "!", label: "Gut", loss_cp: lossCp, best: false };
-  if (lossCp <= 75) return { symbol: "?!", label: "Ungenau", loss_cp: lossCp, best: false };
-  if (lossCp <= 150) return { symbol: "?", label: "Fehler", loss_cp: lossCp, best: false };
-  return { symbol: "??", label: "Patzer", loss_cp: lossCp, best: false };
-}
 
 function parseFenPieces(fen: string): Record<string, string> {
   const placement = fen.trim().split(/\s+/)[0] ?? "";
@@ -174,14 +201,21 @@ function formatEvaluationForMover(
   if (position.evaluation_cp_white === null) return "nicht verfügbar";
   const cp = position.evaluation_cp_white * sign;
   const pawns = cp / 100;
-  return `${pawns > 0 ? "+" : ""}${pawns.toFixed(2)} Bauern`;
+  return `${pawns > 0 ? "+" : ""}${pawns.toFixed(2).replace(".", ",")} Bauern`;
+}
+
+function uciForMove(fen: string, san: string): string {
+  const board = new Chess(fen);
+  const move = board.move(san);
+  if (!move) throw new Error("Der Zug konnte nicht in UCI-Notation umgewandelt werden.");
+  return move.from + move.to + (move.promotion ?? "");
 }
 
 function buildSandboxMoveExplanation(
   san: string,
-  moveIndex: number,
   before: SequencePosition,
-  after: SequencePosition
+  after: SequencePosition,
+  rating: MoveRating
 ): string {
   const board = new Chess(before.fen);
   const mover = board.turn();
@@ -192,75 +226,59 @@ function buildSandboxMoveExplanation(
   if (!played) throw new Error("Der Zug konnte für die Erklärung nicht nachgespielt werden.");
 
   const pieceNames: Record<string, string> = {
-    p: "Bauern",
+    p: "Bauer",
     n: "Springer",
     b: "Läufer",
     r: "Turm",
     q: "Dame",
     k: "König",
   };
-  const parts: string[] = [
-    `${movePrefix} ${played.san}: ${moverName} spielt ${played.san}.`,
-  ];
+  const description = played.isKingsideCastle()
+    ? "rochiert kurz"
+    : played.isQueensideCastle()
+      ? "rochiert lang"
+      : played.isCapture() && played.captured
+        ? `schlägt mit dem ${pieceNames[played.piece]} auf ${played.to} einen ${pieceNames[played.captured]}`
+        : `zieht den ${pieceNames[played.piece]} von ${played.from} nach ${played.to}`;
 
-  if (played.isKingsideCastle()) {
-    parts.push("Du rochierst kurz und bringst den König in Sicherheit.");
-  } else if (played.isQueensideCastle()) {
-    parts.push("Du rochierst lang und bringst den König in Sicherheit.");
-  } else if (played.isCapture() && played.captured) {
-    parts.push(
-      `Dein ${pieceNames[played.piece] ?? "Stein"} schlägt auf ${played.to} einen gegnerischen ${pieceNames[played.captured] ?? "Stein"}.`
-    );
-  } else {
-    parts.push(
-      `Du ziehst deinen ${pieceNames[played.piece] ?? "Stein"} von ${played.from} nach ${played.to}.`
-    );
-  }
-
-  if (played.promotion) {
-    parts.push(`Der Bauer wird zur ${pieceNames[played.promotion] ?? "Figur"} umgewandelt.`);
-  }
+  const parts = [`${movePrefix} ${played.san}: ${moverName} ${description}.`];
   if (board.isCheckmate()) {
-    parts.push("Der Zug setzt den gegnerischen König matt.");
+    parts.push("Der Zug setzt matt.");
   } else if (board.isCheck()) {
     parts.push("Der Zug gibt Schach.");
   }
 
-  const playedUci = played.from + played.to + (played.promotion ?? "");
-  const rating = classifySandboxMove(
-    (() => {
-      const beforeCp = whiteCentipawns(before.evaluation_cp_white, before.mate_white);
-      const afterCp = whiteCentipawns(after.evaluation_cp_white, after.mate_white);
-      if (beforeCp === null || afterCp === null) return null;
-      const changeForMover = (afterCp - beforeCp) * (mover === "w" ? 1 : -1);
-      return Math.max(0, Math.round(-changeForMover));
-    })(),
-    before.best_move_uci === playedUci
-  );
-  parts.push(`Stockfish bewertet den Zug als „${rating.label}“.`);
-
-  if (before.best_move_san && before.best_move_san !== played.san) {
-    parts.push(
-      `Stockfish hätte in der Stellung vor deinem Zug ${before.best_move_san} bevorzugt.`
-    );
-  } else if (before.best_move_san === played.san) {
-    parts.push("Der gespielte Zug entspricht Stockfishs stärkstem Vorschlag.");
+  const isBest = rating.classification === "best";
+  if (isBest) {
+    parts.push("Das ist Stockfishs stärkster Zug in dieser Stellung.");
+  } else if (rating.best_move_san && rating.best_move_san !== played.san) {
+    parts.push(`Stockfish bevorzugt ${rating.best_move_san}.`);
   }
 
-  parts.push(
-    `Die Bewertung aus deiner Sicht verändert sich von ${formatEvaluationForMover(before, mover)} auf ${formatEvaluationForMover(after, mover)}.`
-  );
-
-  if (before.pv_san) {
-    parts.push(`Die stärkste Fortsetzung vor deinem Zug lautet: ${before.pv_san}.`);
-  }
-  if (after.best_move_san) {
-    parts.push(`Die beste gegnerische Antwort ist ${after.best_move_san}.`);
-  }
-  if (after.pv_san) {
-    parts.push(`Die berechnete Folge nach deinem Zug lautet: ${after.pv_san}.`);
+  const beforeValue = formatEvaluationForMover(before, mover);
+  const afterValue = formatEvaluationForMover(after, mover);
+  if (beforeValue !== "nicht verfügbar" && afterValue !== "nicht verfügbar") {
+    parts.push(`Die Bewertung aus Sicht von ${moverName} verändert sich von ${beforeValue} auf ${afterValue}.`);
   }
 
+  const lossCp = rating.loss_cp;
+  if (!isBest && rating.best_move_san && rating.best_move_san !== played.san) {
+    if (lossCp !== null && lossCp >= 15) {
+      parts.push(`Die gewählte Fortsetzung kostet nach der Engine-Bewertung etwa ${(lossCp / 100).toFixed(2).replace(".", ",")} Bauern gegenüber der zuvor besten Einschätzung.`);
+    } else {
+      parts.push("Obwohl Stockfish einen anderen Zug an die erste Stelle setzt, bleibt die Stellungsbewertung nach dem gespielten Zug nahezu gleich. Der abweichende Favorit allein bedeutet hier keinen großen Bewertungsverlust.");
+    }
+  }
+
+  const opponentReply = rating.opponent_best_move_san ?? after.best_move_san;
+  if (
+    opponentReply &&
+    ["inaccuracy", "mistake", "blunder", "missed_mate", "miss"].includes(rating.classification)
+  ) {
+    parts.push(`Die stärkste Antwort des Gegners ist ${opponentReply}.`);
+  }
+
+  parts.push(`Einstufung wie in der Partieanalyse: ${classificationLabel(rating.classification)}.`);
   return parts.join(" ");
 }
 
@@ -388,7 +406,16 @@ export default function SandboxPage() {
             setEditorTurn(saved.gameFen.split(/\s+/)[1] === "b" ? "black" : "white");
             setBoardOrientation(saved.boardOrientation === "black" ? "black" : "white");
             setEngineSide(saved.engineSide === "white" || saved.engineSide === "black" ? saved.engineSide : "off");
-            setMoveRatings(Array.isArray(saved.moveRatings) ? saved.moveRatings : []);
+            setMoveRatings(
+              Array.isArray(saved.moveRatings)
+                ? saved.moveRatings.filter(
+                    (item): item is MoveRating =>
+                      Boolean(item && typeof item === "object" &&
+                        "classification" in item &&
+                        typeof (item as MoveRating).classification === "string")
+                  )
+                : []
+            );
             setWhiteName(typeof saved.whiteName === "string" ? saved.whiteName : "Weiß");
             setBlackName(typeof saved.blackName === "string" ? saved.blackName : "Schwarz");
             setSavedGameId(typeof saved.savedGameId === "number" ? saved.savedGameId : null);
@@ -688,11 +715,18 @@ export default function SandboxPage() {
     setRatingError("");
     setStatusMessage("");
     try {
+      const movesUci = moveHistory.map((san, index) =>
+        uciForMove(positionHistory[index], san)
+      );
       const response = await fetch(API + "/api/analyze/sequence", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         cache: "no-store",
-        body: JSON.stringify({ fens: positionHistory, ...settings, multipv: 1 }),
+        body: JSON.stringify({
+          fens: positionHistory,
+          moves_uci: movesUci,
+          ...settings,
+        }),
       });
       const payload = await response.json().catch(() => null);
       if (!response.ok) {
@@ -703,36 +737,25 @@ export default function SandboxPage() {
         throw new Error(typeof detail === "string" ? detail : "Die Zugfolge konnte nicht bewertet werden.");
       }
 
-      const positions = (payload as { positions: SequencePosition[] }).positions;
-      if (!Array.isArray(positions) || positions.length !== positionHistory.length) {
-        throw new Error("Die Engine lieferte keine vollständige Stellungsfolge.");
+      const result = payload as {
+        positions: SequencePosition[];
+        move_ratings: MoveRating[];
+      };
+      if (
+        !Array.isArray(result.positions) ||
+        result.positions.length !== positionHistory.length ||
+        !Array.isArray(result.move_ratings) ||
+        result.move_ratings.length !== moveHistory.length
+      ) {
+        throw new Error("Stockfish lieferte keine vollständige Zugbewertung.");
       }
 
-      const ratings = moveHistory.map((san, index) => {
-        const board = new Chess(positionHistory[index]);
-        const playedMove = board.move(san);
-        if (!playedMove) return classifySandboxMove(null, false);
-
-        const before = whiteCentipawns(
-          positions[index]?.evaluation_cp_white ?? null,
-          positions[index]?.mate_white ?? null
-        );
-        const after = whiteCentipawns(
-          positions[index + 1]?.evaluation_cp_white ?? null,
-          positions[index + 1]?.mate_white ?? null
-        );
-        const moverSign = playedMove.color === "w" ? 1 : -1;
-        const changeForMover = before !== null && after !== null
-          ? (after - before) * moverSign
-          : null;
-        const loss = changeForMover === null ? null : Math.max(0, Math.round(-changeForMover));
-        const playedUci = playedMove.from + playedMove.to + (playedMove.promotion ?? "");
-        const isBest = positions[index]?.best_move_uci === playedUci;
-        return classifySandboxMove(loss, isBest);
-      });
-
+      const ratings = result.move_ratings.map((rating) => ({
+        ...rating,
+        label: classificationLabel(rating.classification),
+      }));
       setMoveRatings(ratings);
-      setStatusMessage("Die Züge sind mit den gewählten Stockfish-Einstellungen bewertet.");
+      setStatusMessage("Die Züge wurden mit derselben Klassifikation wie in der Partieanalyse bewertet.");
     } catch (error) {
       setRatingError(error instanceof Error ? error.message : "Die Zugbewertung ist fehlgeschlagen.");
     } finally {
@@ -777,11 +800,8 @@ export default function SandboxPage() {
         cache: "no-store",
         body: JSON.stringify({
           fens: [beforeFen, afterFen],
-          limit_mode: limitMode,
-          seconds,
-          depth,
-          nodes,
-          multipv: 1,
+          moves_uci: [uciForMove(beforeFen, san)],
+          ...settings,
         }),
       });
       const payload = await response.json().catch(() => null);
@@ -797,17 +817,28 @@ export default function SandboxPage() {
         );
       }
 
-      const positions = (payload as { positions: SequencePosition[] }).positions;
-      if (!Array.isArray(positions) || positions.length !== 2) {
+      const result = payload as {
+        positions: SequencePosition[];
+        move_ratings: MoveRating[];
+      };
+      if (
+        !Array.isArray(result.positions) ||
+        result.positions.length !== 2 ||
+        !Array.isArray(result.move_ratings) ||
+        result.move_ratings.length !== 1
+      ) {
         throw new Error("Stockfish lieferte keine vollständige Analyse für diesen Zug.");
       }
 
       if (requestId !== explanationRequestRef.current) return;
       const explanation = buildSandboxMoveExplanation(
         san,
-        index,
-        positions[0],
-        positions[1]
+        result.positions[0],
+        result.positions[1],
+        {
+          ...result.move_ratings[0],
+          label: classificationLabel(result.move_ratings[0].classification),
+        }
       );
       setMoveExplanations((current) => ({ ...current, [index]: explanation }));
     } catch (error) {
@@ -1179,20 +1210,19 @@ export default function SandboxPage() {
                   squareRenderer: ({ square, children }) => (
                     <div className="relative h-full w-full">
                       {children}
-                      {!editorMode && lastRatedMove?.square === square && (
-                        <span
-                          title={lastRatedMove.rating.label}
-                          aria-label={lastRatedMove.rating.label}
-                          className={"pointer-events-none absolute right-0.5 top-0.5 z-20 flex h-5 min-w-5 items-center justify-center rounded-full border border-slate-950/80 px-1 text-[10px] font-black leading-none shadow-md sm:h-6 sm:min-w-6 sm:text-xs " + (
-                            lastRatedMove.rating.best ? "bg-emerald-500 text-slate-950" :
-                            lastRatedMove.rating.symbol === "??" || lastRatedMove.rating.symbol === "?" ? "bg-rose-500 text-white" :
-                            lastRatedMove.rating.symbol === "?!" ? "bg-amber-400 text-slate-950" :
-                            "bg-slate-200 text-slate-950"
-                          )}
-                        >
-                          {lastRatedMove.rating.symbol}
-                        </span>
-                      )}
+                      {!editorMode &&
+                        lastRatedMove?.square === square &&
+                        moveIconFile(lastRatedMove.rating.classification) && (
+                          <Image
+                            src={`/move-icons/${moveIconFile(lastRatedMove.rating.classification)}.png`}
+                            alt={lastRatedMove.rating.label}
+                            title={lastRatedMove.rating.label}
+                            width={28}
+                            height={28}
+                            sizes="28px"
+                            className="pointer-events-none absolute right-0.5 top-0.5 z-20 h-5 w-5 object-contain drop-shadow-lg sm:h-7 sm:w-7"
+                          />
+                        )}
                       {!editorMode && square === selectedSquare && (
                         <span className="pointer-events-none absolute inset-1 z-10 rounded-md ring-4 ring-amber-400/90" />
                       )}
@@ -1391,7 +1421,17 @@ export default function SandboxPage() {
                           <span className="text-xs text-slate-300" title={rating?.label ?? "Noch nicht bewertet"}>
                             <span className="mr-1 text-slate-600">{Math.floor(index / 2) + 1}{index % 2 === 0 ? "." : "..."}</span>
                             {san}
-                            {rating && <strong className={"ml-1 " + (rating.best ? "text-emerald-300" : rating.symbol === "??" || rating.symbol === "?" ? "text-rose-300" : rating.symbol === "?!" ? "text-amber-300" : "text-slate-300")}>{rating.symbol}</strong>}
+                            {rating && moveIconFile(rating.classification) && (
+                              <Image
+                                src={`/move-icons/${moveIconFile(rating.classification)}.png`}
+                                alt={rating.label}
+                                title={rating.label}
+                                width={18}
+                                height={18}
+                                sizes="18px"
+                                className="ml-1 inline-block h-[18px] w-[18px] object-contain align-text-bottom"
+                              />
+                            )}
                           </span>
                           <button
                             type="button"
@@ -1434,9 +1474,28 @@ export default function SandboxPage() {
                   {ratingError && <span className="text-xs text-red-300">{ratingError}</span>}
                 </div>
                 {moveRatings.length > 0 && (
-                  <p className="mt-2 text-[10px] leading-5 text-slate-500">
-                    ★ Bester Zug · ✓ Sehr gut · ! Gut · ?! Ungenau · ? Fehler · ?? Patzer
-                  </p>
+                  <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
+                    {[
+                      ["best", "Bester Zug"],
+                      ["excellent", "Ausgezeichnet"],
+                      ["good", "Gut"],
+                      ["inaccuracy", "Ungenau"],
+                      ["mistake", "Fehler"],
+                      ["blunder", "Patzer"],
+                    ].map(([classification, label]) => (
+                      <span key={classification} className="inline-flex items-center gap-1 text-[10px] text-slate-500">
+                        <Image
+                          src={`/move-icons/${moveIconFile(classification)}.png`}
+                          alt=""
+                          width={16}
+                          height={16}
+                          sizes="16px"
+                          className="h-4 w-4 object-contain"
+                        />
+                        {label}
+                      </span>
+                    ))}
+                  </div>
                 )}
               </div>
             )}
