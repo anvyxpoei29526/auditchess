@@ -595,6 +595,8 @@ export default function PlayersPage() {
       return;
     }
 
+    setSelectedPuzzleSquare(null);
+    setLegalPuzzleTargets([]);
     setPuzzleBusy(true);
     setPuzzleError("");
     try {
