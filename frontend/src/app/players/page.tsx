@@ -162,19 +162,6 @@ function formatPawns(value: number | null) {
   return value === null ? "–" : `${value.toFixed(2)}`;
 }
 
-function confidenceLabel(value: string) {
-  const labels: Record<string, string> = {
-    confirmed: "Motiv festgestellt",
-    verified: "Durch Engine-Variante bestätigt",
-    refuted: "Durch Engine-Variante widerlegt",
-    superseded: "Durch forcierte Mattfolge überlagert",
-    uncertain: "Nicht sicher entscheidbar",
-    candidate: "Noch ungeprüfter Kandidat",
-  };
-
-  return labels[value] ?? "Nicht bewertet";
-}
-
 function resultLabel(result: string) {
   if (result === "1-0") return "Weiß gewinnt";
   if (result === "0-1") return "Schwarz gewinnt";
@@ -586,7 +573,7 @@ export default function PlayersPage() {
               <MetricCard
                 label="Fehlerquote"
                 value={formatPercent(report.move_quality.error_rate_percent)}
-                description={`${report.move_quality.error_moves} Ungenauigkeiten, Fehler, Patzer oder verpasste Matts`}
+                description={`${report.move_quality.error_moves} Ungenauigkeiten, Fehler, Patzer, Misses und verpasste Mattchancen`}
               />
               <MetricCard
                 label="Bester oder guter Zug"
@@ -655,7 +642,7 @@ export default function PlayersPage() {
                         />
                       </div>
                       <div className="mt-3 flex flex-wrap justify-between gap-2 text-xs text-slate-500">
-                        <span>{phase.error_moves} Fehlerzüge</span>
+                        <span>{phase.error_moves} kritische Züge</span>
                         <span>
                           Ø Verlust {formatPawns(phase.average_centipawn_loss_pawns)}
                         </span>
@@ -941,7 +928,7 @@ export default function PlayersPage() {
                     Entwicklung über Deine Partien
                   </h3>
                   <p className="mt-1 text-sm text-slate-400">
-                    Fehlerquote je Partie, zeitlich geordnet – links älter, rechts neuer.
+                    Kritische Zugquote je Partie, zeitlich geordnet – links älter, rechts neuer.
                   </p>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
@@ -1010,14 +997,14 @@ export default function PlayersPage() {
                         Die letzten fünf Partien
                       </h4>
                       <span className="text-xs text-slate-500">
-                        Fehler / auswertbare Züge
+                        Kritische Züge / auswertbare Züge
                       </span>
                     </div>
                     <div className="overflow-hidden rounded-2xl border border-slate-800">
                       <div className="hidden grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_90px_130px] gap-3 bg-slate-900/80 px-4 py-2 text-[11px] uppercase tracking-wide text-slate-500 sm:grid">
                         <span>Partie / Gegner</span>
                         <span>Datum · Farbe · Ergebnis</span>
-                        <span className="text-right">Fehler</span>
+                        <span className="text-right">Kritische Züge</span>
                         <span className="text-right">Fehlerquote</span>
                       </div>
                       {[...report.game_trend].slice(-5).reverse().map((game) => (
