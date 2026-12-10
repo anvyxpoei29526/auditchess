@@ -258,7 +258,7 @@ function materialDeltaFromSanLine(
     };
 
     const startingBalance = balance(board);
-    const sans = sanLine.trim().split(/\\s+/).filter(Boolean);
+    const sans = sanLine.trim().split(/\s+/).filter(Boolean);
     let appliedPlies = 0;
 
     for (const san of sans.slice(0, 12)) {
