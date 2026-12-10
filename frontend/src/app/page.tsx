@@ -250,6 +250,14 @@ type AnalysisMoveContext = {
   bestPvSan: string | null;
 };
 
+type AnalysisPositionSnapshot = {
+  fen: string;
+  moveLabel: string | null;
+  lastMoveTo: string | null;
+  lastMoveContext: AnalysisMoveContext | null;
+  lastMoveClassification: string | null;
+};
+
 
 const LOCAL_MATERIAL_VALUES: Record<string, number> = {
   p: 100,
@@ -419,6 +427,130 @@ function evaluationWhitePercent(
   const percentage = 100 / (1 + Math.exp(-bounded / 250));
 
   return Math.max(6, Math.min(94, percentage));
+}
+
+function buildMoveExplanationText(move: Move): string {
+  if (move.explanation?.trim()) return move.explanation;
+
+  const mover = move.color === "white" ? "Weiß" : "Schwarz";
+  const moverSign = move.color === "white" ? 1 : -1;
+  const movePrefix = `${move.move_number}${move.color === "white" ? "." : "..."}`;
+  const parts = [
+    `${movePrefix} ${move.san} wurde als ${classificationLabel(move.classification)} bewertet.`,
+  ];
+
+  try {
+    const board = new Chess(move.fen_before);
+    const played = board.move({
+      from: move.uci.slice(0, 2) as Square,
+      to: move.uci.slice(2, 4) as Square,
+      ...(move.uci.length > 4
+        ? { promotion: move.uci[4] as "q" | "r" | "b" | "n" }
+        : {}),
+    });
+
+    if (played) {
+      const pieceNames: Record<string, string> = {
+        p: "Bauer",
+        n: "Springer",
+        b: "Läufer",
+        r: "Turm",
+        q: "Dame",
+        k: "König",
+      };
+      if (played.isKingsideCastle()) {
+        parts.push("Du rochierst kurz.");
+      } else if (played.isQueensideCastle()) {
+        parts.push("Du rochierst lang.");
+      } else if (played.isCapture() && played.captured) {
+        parts.push(
+          `Dein ${pieceNames[played.piece] ?? "Stein"} schlägt auf ${played.to} ${pieceNames[played.captured] ?? "eine Figur"}.`
+        );
+      } else {
+        parts.push(
+          `Du ziehst den ${pieceNames[played.piece] ?? "Stein"} von ${played.from} nach ${played.to}.`
+        );
+      }
+
+      if (played.promotion) {
+        parts.push(
+          `Der Bauer wird zur ${pieceNames[played.promotion] ?? "Figur"} umgewandelt.`
+        );
+      }
+      if (played.isCheckmate()) {
+        parts.push("Der Zug setzt den gegnerischen König matt.");
+      } else if (played.isCheck()) {
+        parts.push("Der Zug gibt Schach.");
+      }
+    }
+  } catch {
+    // Die gespeicherten Zugdaten bleiben auch ohne Zusatzbeschreibung nutzbar.
+  }
+
+  if (move.best_move_san && move.best_move_san !== move.san) {
+    parts.push(
+      `Stockfish bevorzugte in dieser Stellung ${move.best_move_san} statt des gespielten Zuges.`
+    );
+  } else if (
+    move.best_move_san === move.san ||
+    move.classification === "best"
+  ) {
+    parts.push("Der gespielte Zug entspricht Stockfishs stärkstem Vorschlag.");
+  }
+
+  const beforeCp = move.evaluation_before_cp === null
+    ? null
+    : move.evaluation_before_cp * moverSign;
+  const afterCp = move.evaluation_after_cp === null
+    ? null
+    : move.evaluation_after_cp * moverSign;
+  const beforeMate = move.mate_before_white === null
+    ? null
+    : move.mate_before_white * moverSign;
+  const afterMate = move.mate_after_white === null
+    ? null
+    : move.mate_after_white * moverSign;
+
+  if (
+    (beforeCp !== null || beforeMate !== null) &&
+    (afterCp !== null || afterMate !== null)
+  ) {
+    parts.push(
+      `Die Bewertung aus Sicht von ${mover} verändert sich von ${formatEvaluation(beforeCp, beforeMate)} auf ${formatEvaluation(afterCp, afterMate)}.`
+    );
+  }
+
+  if (move.pv_san) {
+    parts.push(
+      `Die stärkste Engine-Folge aus der Stellung vor dem Zug lautet: ${move.pv_san}.`
+    );
+  }
+
+  if (move.opponent_best_move_san) {
+    parts.push(
+      `Nach deinem Zug ist ${move.opponent_best_move_san} die stärkste gegnerische Antwort.`
+    );
+  }
+
+  if (move.opponent_pv_san) {
+    parts.push(
+      `Die berechnete Folge nach dem gespielten Zug lautet: ${move.opponent_pv_san}.`
+    );
+  }
+
+  const tacticalDescriptions = move.tactical_findings
+    .slice(0, 2)
+    .map((finding) => finding.description)
+    .filter(Boolean);
+  if (tacticalDescriptions.length > 0) {
+    parts.push(`Taktischer Hinweis: ${tacticalDescriptions.join(" ")}`);
+  }
+
+  parts.push(
+    "Die Erklärung stützt sich auf die gespeicherten Stockfish-Bewertungen und Hauptvarianten; sie behauptet keine weitergehende strategische Absicht, wenn diese daraus nicht eindeutig hervorgeht."
+  );
+
+  return parts.join(" ");
 }
 
 
@@ -675,12 +807,15 @@ export default function Home() {
   const [selectedGameId, setSelectedGameId] = useState<number | null>(null);
   const [selectedGame, setSelectedGame] = useState<GameDetail | null>(null);
   const [selectedPly, setSelectedPly] = useState(0);
+  const [expandedMoveExplanationId, setExpandedMoveExplanationId] = useState<number | null>(null);
   const [showGameOverview, setShowGameOverview] = useState(false);
   const [manualPlayerColor, setManualPlayerColor] =
     useState<"white" | "black">("white");
 
   // Diese Stellung gehört ausschließlich zum freien Analysebrett.
   const [analysisFen, setAnalysisFen] = useState<string | null>(null);
+  const [analysisLine, setAnalysisLine] = useState<AnalysisPositionSnapshot[]>([]);
+  const [analysisLinePly, setAnalysisLinePly] = useState(0);
   const [analysisLastMoveTo, setAnalysisLastMoveTo] = useState<string | null>(null);
   const [analysisLastMoveContext, setAnalysisLastMoveContext] =
     useState<AnalysisMoveContext | null>(null);
@@ -744,6 +879,8 @@ export default function Home() {
 
   const resetBoardAnalysis = useCallback(() => {
     setAnalysisFen(null);
+    setAnalysisLine([]);
+    setAnalysisLinePly(0);
     setAnalysisLastMoveTo(null);
     setAnalysisLastMoveContext(null);
     setAnalysisLastMoveClassification(null);
@@ -753,6 +890,25 @@ export default function Home() {
     setLegalTargets([]);
     setPendingPromotion(null);
   }, []);
+
+  const goToAnalysisPly = useCallback(
+    (nextPly: number) => {
+      const snapshot = analysisLine[nextPly];
+      if (!snapshot) return;
+
+      setAnalysisLinePly(nextPly);
+      setAnalysisFen(snapshot.fen);
+      setAnalysisLastMoveTo(snapshot.lastMoveTo);
+      setAnalysisLastMoveContext(snapshot.lastMoveContext);
+      setAnalysisLastMoveClassification(snapshot.lastMoveClassification);
+      setPositionAnalysis(null);
+      setPositionAnalysisError("");
+      setSelectedSquare(null);
+      setLegalTargets([]);
+      setPendingPromotion(null);
+    },
+    [analysisLine]
+  );
 
   const goToPly = useCallback(
     (nextPly: number | ((currentPly: number) => number)) => {
@@ -1410,7 +1566,7 @@ export default function Home() {
         playedMove.to +
         (playedMove.promotion ?? "");
 
-      setAnalysisLastMoveContext({
+      const nextAnalysisContext: AnalysisMoveContext = {
         uci,
         mover: playedMove.color,
         evaluationBeforeCp,
@@ -1419,10 +1575,31 @@ export default function Home() {
         beforeFen: boardFen,
         playedMoveSan: playedMove.san,
         bestPvSan: positionAnalysis?.pv_san ?? nextGameMove?.pv_san ?? null,
-      });
+      };
+      const nextFen = chess.fen();
+      const baseLine = analysisFen === null
+        ? [{
+            fen: boardFen,
+            moveLabel: null,
+            lastMoveTo: null,
+            lastMoveContext: null,
+            lastMoveClassification: null,
+          }]
+        : analysisLine.slice(0, analysisLinePly + 1);
+      const fullMoveNumber = Number(boardFen.trim().split(/\\s+/)[5] ?? "1");
+      const nextSnapshot: AnalysisPositionSnapshot = {
+        fen: nextFen,
+        moveLabel: `${fullMoveNumber}${playedMove.color === "w" ? "." : "..."} ${playedMove.san}`,
+        lastMoveTo: targetSquare,
+        lastMoveContext: nextAnalysisContext,
+        lastMoveClassification: "unclassified",
+      };
 
+      setAnalysisLine([...baseLine, nextSnapshot]);
+      setAnalysisLinePly(baseLine.length);
+      setAnalysisLastMoveContext(nextAnalysisContext);
       setAnalysisLastMoveClassification("unclassified");
-      setAnalysisFen(chess.fen());
+      setAnalysisFen(nextFen);
       setAnalysisLastMoveTo(targetSquare);
       setPositionAnalysis(null);
       setPositionAnalysisError("");
@@ -1517,6 +1694,7 @@ export default function Home() {
       : formatEvaluation(displayEvaluationCp, displayMateWhite);
 
   const analysisReady = selectedGame?.status === "completed";
+  const isFreeAnalysis = analysisFen !== null;
 
   const progress = selectedGame && selectedGame.total_plies > 0
     ? Math.min(
@@ -1525,7 +1703,8 @@ export default function Home() {
       )
     : 0;
 
-  // Pfeiltasten bewegen durch die gespeicherte Partie.
+  // Pfeiltasten bewegen in einer freien Stellung durch die eigene Variante;
+  // erst außerhalb dieser Variante blättern sie durch die gespeicherte Partie.
   useEffect(() => {
     if (selectedGame?.status !== "completed") return;
 
@@ -1549,8 +1728,16 @@ export default function Home() {
       }
 
       event.preventDefault();
-      resetBoardAnalysis();
 
+      if (analysisFen !== null) {
+        const nextIndex = event.key === "ArrowLeft"
+          ? Math.max(0, analysisLinePly - 1)
+          : Math.min(Math.max(0, analysisLine.length - 1), analysisLinePly + 1);
+        goToAnalysisPly(nextIndex);
+        return;
+      }
+
+      resetBoardAnalysis();
       if (event.key === "ArrowLeft") {
         setSelectedPly((current) => Math.max(0, current - 1));
       } else {
@@ -1563,7 +1750,15 @@ export default function Home() {
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [selectedGame?.status, moves.length, resetBoardAnalysis]);
+  }, [
+    selectedGame?.status,
+    moves.length,
+    analysisFen,
+    analysisLine.length,
+    analysisLinePly,
+    goToAnalysisPly,
+    resetBoardAnalysis,
+  ]);
 
   const analyzeCurrentPosition = useCallback(
     async (fen: string, signal?: AbortSignal) => {
@@ -1603,10 +1798,19 @@ export default function Home() {
         if (requestId === analysisSequence.current) {
           const result = data as PositionAnalysis;
           setPositionAnalysis(result);
-          setAnalysisLastMoveClassification(
+          const classification =
             classifyLocalAnalysisMove(analysisLastMoveContext, result) ??
-              "unclassified"
-          );
+            "unclassified";
+          setAnalysisLastMoveClassification(classification);
+          if (analysisLastMoveContext) {
+            setAnalysisLine((current) =>
+              current.map((snapshot, index) =>
+                index === analysisLinePly
+                  ? { ...snapshot, lastMoveClassification: classification }
+                  : snapshot
+              )
+            );
+          }
         }
       } catch (err) {
         if (err instanceof Error && err.name === "AbortError") {
@@ -1628,6 +1832,7 @@ export default function Home() {
     },
     [
       analysisLastMoveContext,
+      analysisLinePly,
       analysisLimitMode,
       analysisSeconds,
       analysisDepth,
@@ -2382,14 +2587,16 @@ export default function Home() {
                           <button
                             type="button"
                             onClick={resetBoardAnalysis}
-                            className="rounded-lg border border-slate-600 px-4 py-2 text-sm text-slate-300 transition hover:border-emerald-600 hover:text-emerald-300"
+                            className="rounded-md border border-slate-600 px-2.5 py-1 text-[11px] text-slate-300 transition hover:border-emerald-600 hover:text-emerald-300"
                           >
-                            Zurück zur Partie
+                            Back to game
                           </button>
                         )}
 
                         <span className="text-xs text-slate-500">
-                          Pfeiltasten links/rechts: Partie zurück und vor.
+                          {isFreeAnalysis
+                            ? "Pfeiltasten links/rechts: eigene Variante zurück und vor."
+                            : "Pfeiltasten links/rechts: Partie zurück und vor."}
                         </span>
                       </div>
 
@@ -2413,32 +2620,48 @@ export default function Home() {
 
                       <div className="mt-3 grid grid-cols-4 gap-2">
                         <button
-                          disabled={selectedPly === 0}
-                          onClick={() => goToPly(0)}
+                          disabled={isFreeAnalysis ? analysisLinePly === 0 : selectedPly === 0}
+                          onClick={() => isFreeAnalysis ? goToAnalysisPly(0) : goToPly(0)}
                           className="rounded-lg bg-slate-800 py-2 text-xs hover:bg-slate-700 disabled:opacity-30"
                         >
                           |&lt;
                         </button>
 
                         <button
-                          disabled={selectedPly === 0}
-                          onClick={() => goToPly((value) => Math.max(0, value - 1))}
+                          disabled={isFreeAnalysis ? analysisLinePly === 0 : selectedPly === 0}
+                          onClick={() =>
+                            isFreeAnalysis
+                              ? goToAnalysisPly(Math.max(0, analysisLinePly - 1))
+                              : goToPly((value) => Math.max(0, value - 1))
+                          }
                           className="rounded-lg bg-slate-800 py-2 text-xs hover:bg-slate-700 disabled:opacity-30"
                         >
                           &lt;
                         </button>
 
                         <button
-                          disabled={selectedPly >= moves.length}
-                          onClick={() => goToPly((value) => Math.min(moves.length, value + 1))}
+                          disabled={isFreeAnalysis
+                            ? analysisLinePly >= analysisLine.length - 1
+                            : selectedPly >= moves.length}
+                          onClick={() =>
+                            isFreeAnalysis
+                              ? goToAnalysisPly(Math.min(analysisLine.length - 1, analysisLinePly + 1))
+                              : goToPly((value) => Math.min(moves.length, value + 1))
+                          }
                           className="rounded-lg bg-slate-800 py-2 text-xs hover:bg-slate-700 disabled:opacity-30"
                         >
                           &gt;
                         </button>
 
                         <button
-                          disabled={selectedPly >= moves.length}
-                          onClick={() => goToPly(moves.length)}
+                          disabled={isFreeAnalysis
+                            ? analysisLinePly >= analysisLine.length - 1
+                            : selectedPly >= moves.length}
+                          onClick={() =>
+                            isFreeAnalysis
+                              ? goToAnalysisPly(analysisLine.length - 1)
+                              : goToPly(moves.length)
+                          }
                           className="rounded-lg bg-slate-800 py-2 text-xs hover:bg-slate-700 disabled:opacity-30"
                         >
                           &gt;|
@@ -2447,12 +2670,14 @@ export default function Home() {
 
                       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-900 px-3 py-2 text-xs">
                         <span className="text-slate-300">
-                          {selectedMove
-                            ? `${selectedMove.move_number}${selectedMove.color === "white" ? "." : "..."} ${selectedMove.san}`
-                            : "Ausgangsstellung"}
+                          {isFreeAnalysis
+                            ? (analysisLine[analysisLinePly]?.moveLabel ?? "Ausgangsstellung der Variante")
+                            : selectedMove
+                              ? `${selectedMove.move_number}${selectedMove.color === "white" ? "." : "..."} ${selectedMove.san}`
+                              : "Ausgangsstellung"}
                         </span>
 
-                        {nextMove && (
+                        {!isFreeAnalysis && nextMove && (
                           <span className="text-slate-400">
                             Nächster Zug {nextMove.san}:{" "}
                             <strong className={
@@ -2542,45 +2767,35 @@ export default function Home() {
 
 
 
-                    {tacticalMove?.explanation && (
-                      <div className={`rounded-xl border p-3 ${
-                        tacticalMove.classification === "blunder"
-                          ? "border-red-900/70 bg-red-950/20"
-                          : tacticalMove.classification === "miss"
-                            ? "border-sky-900/70 bg-sky-950/20"
-                            : "border-orange-900/70 bg-orange-950/20"
-                      }`}>
+                    {tacticalMove && (
+                      <div className="rounded-xl border border-slate-800 bg-[#111b2b] p-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <h3 className="text-sm font-semibold text-slate-100">
-                            {tacticalMove.classification === "blunder"
-                              ? "Warum war das ein Patzer?"
-                              : tacticalMove.classification === "miss"
-                                ? "Welche Gewinnchance hast du verpasst?"
-                                : "Warum war das ein Fehler?"}
-                          </h3>
-                          <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
-                            tacticalMove.classification === "blunder"
-                              ? "border-red-800 text-red-300"
-                              : tacticalMove.classification === "miss"
-                                ? "border-sky-800 text-sky-300"
-                                : "border-orange-800 text-orange-300"
-                          }`}>
-                            {classificationLabel(tacticalMove.classification)}
-                          </span>
+                          <div>
+                            <h3 className="text-sm font-semibold text-slate-100">
+                              Zugerklärung
+                            </h3>
+                            <p className="mt-1 text-[10px] text-slate-500">
+                              {tacticalMove.move_number}{tacticalMove.color === "white" ? "." : "..."} {tacticalMove.san}
+                              {" · "}{classificationLabel(tacticalMove.classification)}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedMoveExplanationId((current) =>
+                                current === tacticalMove.id ? null : tacticalMove.id
+                              )
+                            }
+                            className="rounded-lg border border-slate-600 px-3 py-1.5 text-xs text-slate-200 transition hover:border-emerald-600 hover:text-emerald-300"
+                          >
+                            {expandedMoveExplanationId === tacticalMove.id
+                              ? "Erklärung ausblenden"
+                              : "Zug erklären"}
+                          </button>
                         </div>
-                        <p className="mt-2 whitespace-pre-line text-sm leading-6 text-slate-200">
-                          {tacticalMove.explanation}
-                        </p>
-                        {tacticalMove.best_move_san && (
-                          <p className="mt-2 text-xs text-slate-400">
-                            {tacticalMove.classification === "miss"
-                              ? "Verpasste Gewinnchance"
-                              : "Bessere Möglichkeit"}: {tacticalMove.best_move_san}
-                          </p>
-                        )}
-                        {tacticalMove.opponent_pv_san && (
-                          <p className="mt-1 text-xs leading-5 text-slate-400">
-                            Engine-Hauptvariante nach dem gespielten Zug: {tacticalMove.opponent_pv_san}
+                        {expandedMoveExplanationId === tacticalMove.id && (
+                          <p className="mt-3 whitespace-pre-line text-sm leading-6 text-slate-200">
+                            {buildMoveExplanationText(tacticalMove)}
                           </p>
                         )}
                       </div>
