@@ -1571,6 +1571,7 @@ export default function PlayersPage() {
                       </Link>
                     </div>
                   </div>
+                  </div>
                 </div>
               )}
             </section>
