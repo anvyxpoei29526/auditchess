@@ -1,8 +1,22 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
-
+import { Chess } from "chess.js";
+import type { PieceDropHandlerArgs } from "react-chessboard";
 import { useEffect, useState, type FormEvent } from "react";
+
+const Chessboard = dynamic(
+  () => import("react-chessboard").then((module) => module.Chessboard),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex aspect-square items-center justify-center rounded-xl bg-slate-900 text-sm text-slate-500">
+        Schachbrett wird geladen ...
+      </div>
+    ),
+  }
+);
 
 const API =
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
@@ -66,6 +80,7 @@ type PlayerIntelligence = {
     date: string | null;
     opponent: string | null;
     move_number: number;
+    ply: number;
     color: string;
     classification: string;
     played_move_san: string;
@@ -102,6 +117,43 @@ type PlayerIntelligence = {
     miss_moves: number;
   }[];
   notes: string[];
+};
+
+type PlayerPuzzle = {
+  id: number;
+  game_id: number;
+  ply: number;
+  move_number: number;
+  fen: string;
+  color: "white" | "black";
+  played_move_san: string;
+  classification: string;
+  phase: "opening" | "middlegame" | "endgame";
+  date: string | null;
+  opponent: string | null;
+  attempts: number;
+  failed_attempts: number;
+  solved: boolean;
+};
+
+type PuzzleAttemptResult = {
+  correct: boolean;
+  revealed?: boolean;
+  message?: string;
+  best_move_san?: string;
+  best_line_san?: string | null;
+  explanation?: string | null;
+  attempts: number;
+  failed_attempts: number;
+  solved: boolean;
+};
+
+type PlayerPuzzleResponse = {
+  player: string;
+  total: number;
+  solved: number;
+  remaining: number;
+  puzzles: PlayerPuzzle[];
 };
 
 type PlayerSuggestion = {
@@ -238,6 +290,18 @@ export default function PlayersPage() {
   const [suggestions, setSuggestions] = useState<PlayerSuggestion[]>([]);
   const [suggestionsLoading, setSuggestionsLoading] = useState(false);
   const [suggestionsOpen, setSuggestionsOpen] = useState(true);
+  const [puzzles, setPuzzles] = useState<PlayerPuzzle[]>([]);
+  const [puzzleIndex, setPuzzleIndex] = useState(0);
+  const [puzzleFen, setPuzzleFen] = useState("");
+  const [puzzleLoading, setPuzzleLoading] = useState(false);
+  const [puzzleBusy, setPuzzleBusy] = useState(false);
+  const [puzzleError, setPuzzleError] = useState("");
+  const [puzzleResult, setPuzzleResult] = useState<PuzzleAttemptResult | null>(null);
+  const [puzzleStats, setPuzzleStats] = useState({
+    total: 0,
+    solved: 0,
+    remaining: 0,
+  });
 
   // Spielervorschläge passend zur aktuellen Eingabe laden.
   useEffect(() => {
@@ -288,6 +352,224 @@ export default function PlayersPage() {
       controller.abort();
     };
   }, [name]);
+
+  useEffect(() => {
+    if (!report?.player) {
+      setPuzzles([]);
+      setPuzzleIndex(0);
+      setPuzzleFen("");
+      setPuzzleResult(null);
+      setPuzzleStats({ total: 0, solved: 0, remaining: 0 });
+      return;
+    }
+
+    const controller = new AbortController();
+    let active = true;
+
+    async function loadPuzzles() {
+      setPuzzleLoading(true);
+      setPuzzleError("");
+      setPuzzleResult(null);
+      try {
+        const response = await fetch(
+          `${API}/api/players/puzzles?name=${encodeURIComponent(report.player)}&limit=100`,
+          { cache: "no-store", signal: controller.signal }
+        );
+        const payload = await response.json().catch(() => null);
+        if (!response.ok) {
+          const detail = payload && typeof payload === "object" && "detail" in payload
+            ? (payload as { detail: unknown }).detail
+            : null;
+          throw new Error(typeof detail === "string" ? detail : "Persönliche Rätsel konnten nicht geladen werden.");
+        }
+
+        const data = payload as PlayerPuzzleResponse;
+        if (!active) return;
+
+        const loadedPuzzles = Array.isArray(data.puzzles) ? data.puzzles : [];
+        setPuzzles(loadedPuzzles);
+        setPuzzleStats({
+          total: data.total ?? loadedPuzzles.length,
+          solved: data.solved ?? loadedPuzzles.filter((item) => item.solved).length,
+          remaining: data.remaining ?? loadedPuzzles.filter((item) => !item.solved).length,
+        });
+
+        const firstUnsolved = loadedPuzzles.findIndex((item) => !item.solved);
+        const initialIndex = firstUnsolved >= 0 ? firstUnsolved : 0;
+        setPuzzleIndex(initialIndex);
+        setPuzzleFen(loadedPuzzles[initialIndex]?.fen ?? "");
+      } catch (err) {
+        if (active && !(err instanceof Error && err.name === "AbortError")) {
+          setPuzzleError(
+            err instanceof Error
+              ? err.message
+              : "Persönliche Rätsel konnten nicht geladen werden."
+          );
+        }
+      } finally {
+        if (active) setPuzzleLoading(false);
+      }
+    }
+
+    void loadPuzzles();
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [report?.player]);
+
+  const currentPuzzle = puzzles[puzzleIndex] ?? null;
+
+  async function submitPuzzleMove(moveUci: string, resultingFen: string) {
+    if (!currentPuzzle || !report?.player || puzzleBusy || puzzleResult?.correct || puzzleResult?.revealed) {
+      return;
+    }
+
+    setPuzzleBusy(true);
+    setPuzzleError("");
+    try {
+      const response = await fetch(
+        `${API}/api/players/puzzles/${currentPuzzle.id}/attempt`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            player_name: report.player,
+            move_uci: moveUci,
+          }),
+        }
+      );
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) {
+        const detail = payload && typeof payload === "object" && "detail" in payload
+          ? (payload as { detail: unknown }).detail
+          : null;
+        throw new Error(typeof detail === "string" ? detail : "Dein Zug konnte nicht geprüft werden.");
+      }
+
+      const result = payload as PuzzleAttemptResult;
+      setPuzzleResult(result);
+      setPuzzles((items) => items.map((item) =>
+        item.id === currentPuzzle.id
+          ? {
+              ...item,
+              attempts: result.attempts,
+              failed_attempts: result.failed_attempts,
+              solved: result.solved,
+            }
+          : item
+      ));
+      if (result.correct) {
+        setPuzzleFen(resultingFen);
+        setPuzzleStats((stats) => ({
+          ...stats,
+          solved: Math.min(stats.total, stats.solved + (currentPuzzle.solved ? 0 : 1)),
+          remaining: Math.max(0, stats.remaining - (currentPuzzle.solved ? 0 : 1)),
+        }));
+      }
+    } catch (err) {
+      setPuzzleError(
+        err instanceof Error ? err.message : "Dein Zug konnte nicht geprüft werden."
+      );
+    } finally {
+      setPuzzleBusy(false);
+    }
+  }
+
+  function handlePuzzlePieceDrop({
+    sourceSquare,
+    targetSquare,
+  }: PieceDropHandlerArgs): boolean {
+    if (
+      !currentPuzzle
+      || !targetSquare
+      || puzzleBusy
+      || puzzleResult?.correct
+      || puzzleResult?.revealed
+    ) {
+      return false;
+    }
+
+    try {
+      const position = new Chess(currentPuzzle.fen);
+      const played = position.move({
+        from: sourceSquare,
+        to: targetSquare,
+        promotion: "q",
+      });
+      if (!played) return false;
+
+      const moveUci = `${played.from}${played.to}${played.promotion ?? ""}`;
+      void submitPuzzleMove(moveUci, position.fen());
+    } catch {
+      return false;
+    }
+
+    // Das Brett bleibt kontrolliert. Erst eine bestätigte Lösung verändert die Stellung.
+    return false;
+  }
+
+  async function revealPuzzleSolution() {
+    if (!currentPuzzle || !report?.player || puzzleBusy || puzzleResult?.correct || puzzleResult?.revealed) {
+      return;
+    }
+
+    setPuzzleBusy(true);
+    setPuzzleError("");
+    try {
+      const response = await fetch(
+        `${API}/api/players/puzzles/${currentPuzzle.id}/attempt`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            player_name: report.player,
+            reveal: true,
+          }),
+        }
+      );
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) {
+        const detail = payload && typeof payload === "object" && "detail" in payload
+          ? (payload as { detail: unknown }).detail
+          : null;
+        throw new Error(typeof detail === "string" ? detail : "Die Lösung konnte nicht geladen werden.");
+      }
+      setPuzzleResult(payload as PuzzleAttemptResult);
+    } catch (err) {
+      setPuzzleError(
+        err instanceof Error ? err.message : "Die Lösung konnte nicht geladen werden."
+      );
+    } finally {
+      setPuzzleBusy(false);
+    }
+  }
+
+  function nextPuzzle() {
+    if (!puzzles.length) return;
+    const nextUnsolved = puzzles.findIndex(
+      (item, index) => index > puzzleIndex && !item.solved
+    );
+    if (nextUnsolved >= 0) {
+      setPuzzleIndex(nextUnsolved);
+    } else {
+      const firstUnsolved = puzzles.findIndex((item) => !item.solved);
+      if (firstUnsolved >= 0 && firstUnsolved !== puzzleIndex) {
+        setPuzzleIndex(firstUnsolved);
+      }
+    }
+    setPuzzleResult(null);
+    const targetIndex = puzzles.findIndex(
+      (item, index) => index > puzzleIndex && !item.solved
+    );
+    if (targetIndex >= 0) {
+      setPuzzleFen(puzzles[targetIndex].fen);
+    } else {
+      const firstUnsolved = puzzles.findIndex((item) => !item.solved);
+      setPuzzleFen(firstUnsolved >= 0 ? puzzles[firstUnsolved].fen : "");
+    }
+    setPuzzleError("");
+  }
 
   async function loadPlayer(playerName: string) {
     const cleanedName = playerName.trim();
@@ -800,6 +1082,181 @@ export default function PlayersPage() {
               </div>
             </section>
 
+            <section className="rounded-3xl border border-emerald-900/50 bg-gradient-to-br from-[#11243a] via-[#0d1a2c] to-[#0b1423] p-6 shadow-xl shadow-black/20">
+              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+                <div>
+                  <div className="text-xs font-semibold tracking-[0.18em] text-emerald-300">
+                    PERSÖNLICHER TAKTIKTRAINER
+                  </div>
+                  <h3 className="mt-2 text-xl font-semibold text-white">
+                    Löse Deine eigenen Fehlerstellungen
+                  </h3>
+                  <p className="mt-1 max-w-2xl text-sm leading-6 text-slate-400">
+                    Jede Aufgabe stammt aus einer Deiner analysierten Partien. Der damalige Zug bleibt verborgen;
+                    Stockfish prüft Deinen Versuch und lässt auch gleichwertige Fortsetzungen gelten.
+                  </p>
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="rounded-xl border border-slate-700 bg-slate-900/70 px-3 py-2">
+                    <div className="text-lg font-bold tabular-nums text-white">{puzzleStats.total}</div>
+                    <div className="text-[10px] text-slate-500">Aufgaben</div>
+                  </div>
+                  <div className="rounded-xl border border-emerald-900/60 bg-emerald-950/30 px-3 py-2">
+                    <div className="text-lg font-bold tabular-nums text-emerald-300">{puzzleStats.solved}</div>
+                    <div className="text-[10px] text-slate-500">Gelöst</div>
+                  </div>
+                  <div className="rounded-xl border border-slate-700 bg-slate-900/70 px-3 py-2">
+                    <div className="text-lg font-bold tabular-nums text-white">{puzzleStats.remaining}</div>
+                    <div className="text-[10px] text-slate-500">Offen</div>
+                  </div>
+                </div>
+              </div>
+
+              {puzzleLoading ? (
+                <div className="mt-6 rounded-2xl border border-slate-800 bg-slate-950/40 p-8 text-center text-sm text-slate-400">
+                  Deine Rätsel werden aus den analysierten Partien zusammengestellt ...
+                </div>
+              ) : puzzleError ? (
+                <div className="mt-6 rounded-xl border border-red-900/70 bg-red-950/30 p-4 text-sm text-red-300">
+                  {puzzleError}
+                </div>
+              ) : !currentPuzzle ? (
+                <div className="mt-6 rounded-2xl border border-dashed border-slate-700 bg-slate-950/30 p-8 text-center">
+                  <h4 className="font-semibold text-slate-200">
+                    {puzzleStats.total > 0 ? "Alle angezeigten Aufgaben gelöst" : "Noch keine passenden Rätsel"}
+                  </h4>
+                  <p className="mx-auto mt-2 max-w-xl text-sm leading-6 text-slate-500">
+                    {puzzleStats.total > 0
+                      ? "Du hast die derzeit bereitgestellten Fehlerstellungen gemeistert. Weitere passende Rätsel erscheinen nach neuen Partien oder erneuter Analyse."
+                      : "Nach der vollständigen Analyse Deiner Partien werden hier Patzer, Fehler, verpasste Gewinnchancen und Mattmöglichkeiten als Aufgaben angeboten."}
+                  </p>
+                </div>
+              ) : (
+                <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1.05fr)_minmax(300px,0.95fr)]">
+                  <div className="mx-auto w-full max-w-[500px]">
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${classificationBadge(currentPuzzle.classification)}`}>
+                          {QUALITY_LABELS[currentPuzzle.classification] ?? currentPuzzle.classification}
+                        </span>
+                        <span className="ml-2 text-xs text-slate-500">
+                          {phaseLabel(currentPuzzle.phase)}
+                        </span>
+                      </div>
+                      <span className="text-xs text-slate-500">
+                        Aufgabe {puzzleIndex + 1} von {puzzles.length}
+                      </span>
+                    </div>
+                    <div className="overflow-hidden rounded-2xl border border-slate-700 bg-slate-950 p-2">
+                      <Chessboard
+                        options={{
+                          position: puzzleFen || currentPuzzle.fen,
+                          boardOrientation: currentPuzzle.color,
+                          allowDragging: !puzzleBusy && !puzzleResult?.correct && !puzzleResult?.revealed,
+                          showNotation: true,
+                          onPieceDrop: handlePuzzlePieceDrop,
+                        }}
+                      />
+                    </div>
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                      <span>Du spielst {currentPuzzle.color === "white" ? "mit Weiß" : "mit Schwarz"}.</span>
+                      <span>{currentPuzzle.attempts} Versuche · {currentPuzzle.failed_attempts} Fehlversuche</span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col">
+                    <div className="rounded-2xl border border-slate-800 bg-[#0a1322]/80 p-4">
+                      <div className="text-xs font-semibold tracking-wide text-slate-400">
+                        DEINE AUFGABE
+                      </div>
+                      <h4 className="mt-2 text-lg font-semibold text-white">
+                        Finde den stärksten Zug
+                      </h4>
+                      <p className="mt-2 text-sm leading-6 text-slate-400">
+                        In Deiner Partie gegen {currentPuzzle.opponent ?? "Deinen Gegner"} hast Du in Zug {currentPuzzle.move_number}
+                        eine kritische Entscheidung getroffen. Finde jetzt selbst die beste Fortsetzung.
+                      </p>
+                      <div className="mt-4 rounded-xl bg-slate-900 p-3">
+                        <div className="text-[11px] text-slate-500">Damals gespielt</div>
+                        <div className="mt-1 font-mono text-lg text-slate-300">
+                          {movePrefix(currentPuzzle.move_number, currentPuzzle.color)} {currentPuzzle.played_move_san}
+                        </div>
+                        <div className="mt-1 text-[11px] text-slate-600">
+                          Dieser Zug wird nach Deiner Lösung erklärt.
+                        </div>
+                      </div>
+                    </div>
+
+                    {puzzleBusy && (
+                      <div className="mt-3 rounded-xl border border-slate-700 bg-slate-900/70 p-3 text-sm text-slate-400">
+                        Stockfish prüft Deinen Zug ...
+                      </div>
+                    )}
+
+                    {puzzleResult?.message && (
+                      <div className={`mt-3 rounded-xl border p-3 text-sm ${puzzleResult.correct ? "border-emerald-800 bg-emerald-950/30 text-emerald-200" : "border-amber-900 bg-amber-950/20 text-amber-200"}`}>
+                        {puzzleResult.message}
+                        {!puzzleResult.correct && !puzzleResult.revealed && (
+                          <span className="mt-1 block text-xs text-amber-200/70">
+                            Du kannst einen weiteren Zug versuchen oder Dir die Lösung zeigen lassen.
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {(puzzleResult?.correct || puzzleResult?.revealed) && (
+                      <div className="mt-3 rounded-xl border border-emerald-900/70 bg-emerald-950/20 p-4">
+                        <div className="text-xs font-semibold tracking-wide text-emerald-300">
+                          {puzzleResult.correct ? "AUFGABE GELÖST" : "LÖSUNG"}
+                        </div>
+                        <div className="mt-2 font-mono text-xl font-bold text-emerald-200">
+                          {movePrefix(currentPuzzle.move_number, currentPuzzle.color)} {puzzleResult.best_move_san}
+                        </div>
+                        {puzzleResult.explanation && (
+                          <p className="mt-2 text-sm leading-6 text-slate-300">
+                            {puzzleResult.explanation}
+                          </p>
+                        )}
+                        {puzzleResult.best_line_san && (
+                          <p className="mt-3 text-xs leading-5 text-slate-400">
+                            Engine-Hauptvariante: <span className="font-mono text-slate-300">{puzzleResult.best_line_san}</span>
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="mt-auto flex flex-wrap gap-2 pt-4">
+                      {!puzzleResult?.correct && !puzzleResult?.revealed && (
+                        <button
+                          type="button"
+                          onClick={revealPuzzleSolution}
+                          disabled={puzzleBusy}
+                          className="rounded-xl border border-slate-700 px-4 py-2.5 text-sm text-slate-300 transition hover:border-slate-500 hover:text-white disabled:opacity-50"
+                        >
+                          Lösung anzeigen
+                        </button>
+                      )}
+                      {(puzzleResult?.correct || puzzleResult?.revealed) && (
+                        <button
+                          type="button"
+                          onClick={nextPuzzle}
+                          className="rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-500"
+                        >
+                          Nächstes Rätsel
+                        </button>
+                      )}
+                      <Link
+                        href={`/?game_id=${currentPuzzle.game_id}&ply=${currentPuzzle.ply}`}
+                        className="rounded-xl border border-slate-700 px-4 py-2.5 text-sm text-slate-300 transition hover:border-emerald-700 hover:text-emerald-300"
+                      >
+                        Originalpartie öffnen
+                      </Link>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </section>
+
             <section className="rounded-3xl border border-slate-800/90 bg-[#111b2b] p-6 shadow-xl shadow-black/20">
               <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
                 <div>
@@ -843,6 +1300,13 @@ export default function PlayersPage() {
                         </span>
                         <span>gegen {example.opponent ?? "Unbekannt"}</span>
                       </div>
+                      <Link
+                        href={`/?game_id=${example.game_id}&ply=${example.ply}`}
+                        className="mt-3 inline-flex items-center gap-2 text-xs font-semibold text-sky-300 transition hover:text-sky-200"
+                      >
+                        Partie an dieser Stelle öffnen
+                        <span aria-hidden="true">→</span>
+                      </Link>
                       <div className="mt-3 grid grid-cols-2 gap-3">
                         <div className="rounded-xl bg-slate-900/80 p-3">
                           <div className="text-[11px] text-slate-500">Gespielt</div>
