@@ -2216,7 +2216,7 @@ def get_game(
     explanations_by_move = {}
     explainable_classes = {
         "book", "best", "excellent", "good", "great", "brilliant",
-        "inaccuracy", "mistake", "blunder",
+        "inaccuracy", "mistake", "blunder", "miss", "missed_mate",
     }
     for move in moves:
         explanation = move.explanation
