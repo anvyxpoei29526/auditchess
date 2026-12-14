@@ -320,6 +320,30 @@ class MoveExplanationTests(unittest.TestCase):
         self.assertNotIn("Hauptvariante lautet", explanation)
 
 
+    def test_missed_mate_names_the_move_that_keeps_the_mate(self):
+        explanation = build_move_explanation(
+            classification="missed_mate",
+            before_fen=chess.STARTING_FEN,
+            after_fen=chess.STARTING_FEN,
+            move_number=12,
+            mover_is_white=True,
+            played_move_uci="e2e4",
+            played_move_san="e4",
+            best_move_san="Qh7+",
+            opponent_best_move_san=None,
+            opponent_pv=None,
+            opponent_pv_san=None,
+            before_cp_for_mover=0,
+            after_cp_for_mover=-200,
+            before_mate_for_mover=3,
+            after_mate_for_mover=None,
+        )
+
+        self.assertIn("forcierte Mattchance ausgelassen", explanation)
+        self.assertIn("Stockfish bevorzugt 12. Qh7+", explanation)
+        self.assertIn("hält die Mattdrohung aufrecht", explanation)
+
+
     def test_ordinary_move_does_not_get_a_blunder_explanation(self):
         explanation = build_move_explanation(
             classification="good",
