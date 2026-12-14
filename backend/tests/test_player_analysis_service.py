@@ -9,6 +9,11 @@ from app.services.player_analysis_service import (
     classify_game_phase,
     build_training_plan,
     build_weakness_report,
+    build_clock_analysis,
+    build_opening_repertoire,
+    extract_game_clock_samples,
+    _clock_text_to_seconds,
+    _simple_time_control,
 )
 
 
@@ -156,6 +161,91 @@ class PlayerWeaknessReportTests(unittest.TestCase):
 
         self.assertEqual(plan["focus"], "Rechendisziplin und Zugkontrolle")
         self.assertEqual(plan["weekly_puzzle_target"], 15)
+
+
+
+
+class OpeningAndClockAnalysisTests(unittest.TestCase):
+    def test_clock_text_formats_are_parsed(self):
+        self.assertEqual(_clock_text_to_seconds("0:09:58.3"), 598.3)
+        self.assertEqual(_clock_text_to_seconds("2:03"), 123.0)
+        self.assertIsNone(_clock_text_to_seconds("0:75:00"))
+
+    def test_only_simple_time_controls_are_supported(self):
+        self.assertEqual(_simple_time_control("600+5"), (600.0, 5.0))
+        self.assertEqual(_simple_time_control("300"), (300.0, 0.0))
+        self.assertIsNone(_simple_time_control("40/7200:3600"))
+
+    def test_pgn_clock_comments_produce_per_move_times(self):
+        pgn = """[Event "Clock test"]
+[TimeControl "600+5"]
+[White "Alice"]
+[Black "Bob"]
+[Result "*"]
+
+1. e4 {[%clk 0:10:02]} e5 {[%clk 0:10:03]} 2. Nf3 {[%clk 0:10:01]} Nc6 {[%clk 0:10:02]} *
+"""
+        samples = extract_game_clock_samples(pgn)
+        self.assertEqual([item["seconds"] for item in samples], [3.0, 2.0, 6.0, 6.0])
+        self.assertEqual([item["color"] for item in samples], ["white", "black", "white", "black"])
+
+    def test_missing_clock_comments_return_no_estimates(self):
+        pgn = """[Event "No clocks"]
+[TimeControl "600+5"]
+[Result "*"]
+
+1. e4 e5 *
+"""
+        self.assertEqual(extract_game_clock_samples(pgn), [])
+
+    def test_opening_repertoire_is_separated_by_side(self):
+        game = SimpleNamespace(
+            id=1,
+            eco="B20",
+            opening="Sizilianische Verteidigung",
+            result="1-0",
+        )
+        moves = [
+            SimpleNamespace(color="white", classification="best"),
+            SimpleNamespace(color="black", classification="mistake"),
+        ]
+        report = build_opening_repertoire(
+            [game],
+            {1: moves},
+            {1: ["white"]},
+        )
+        self.assertEqual(len(report), 1)
+        self.assertEqual(report[0]["eco"], "B20")
+        self.assertEqual(report[0]["color"], "white")
+        self.assertEqual(report[0]["games"], 1)
+        self.assertEqual(report[0]["score_percentage"], 100.0)
+        self.assertEqual(report[0]["error_rate_percent"], 0.0)
+
+    def test_clock_report_only_counts_the_selected_player_side(self):
+        game = SimpleNamespace(
+            id=2,
+            pgn_text='[Event "Clock test"]\n[TimeControl "600+5"]\n[Result "*"]\n\n1. e4 {[%clk 0:10:02]} e5 {[%clk 0:10:03]} 2. Nf3 {[%clk 0:10:01]} *',
+            game_date="2026.12.14",
+            white="Alice",
+            black="Bob",
+        )
+        moves = [
+            SimpleNamespace(ply=1, color="white", move_number=1, san="e4", classification="good", fen_before=chess.STARTING_FEN),
+            SimpleNamespace(ply=2, color="black", move_number=1, san="e5", classification="good", fen_before=chess.STARTING_FEN),
+            SimpleNamespace(ply=3, color="white", move_number=2, san="Nf3", classification="best", fen_before=chess.STARTING_FEN),
+        ]
+        report = build_clock_analysis(
+            [game],
+            {2: moves},
+            {2: ["white"]},
+            {2: game},
+        )
+        self.assertTrue(report["available"])
+        self.assertEqual(report["annotated_games"], 1)
+        self.assertEqual(report["moves_with_clock"], 2)
+        self.assertEqual(report["average_thinking_seconds"], 4.5)
+        self.assertEqual(report["median_thinking_seconds"], 4.5)
+
 
 
 
