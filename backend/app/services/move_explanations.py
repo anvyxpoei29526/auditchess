@@ -937,15 +937,20 @@ def build_move_explanation(
     )
 
     if classification not in {"mistake", "blunder"}:
-        if classification == "inaccuracy":
+        if (
+            classification in {"inaccuracy", "good", "excellent"}
+            and best_move_san
+            and best_move_san != played_move_san
+        ):
+            parts = []
             if alternative:
-                return alternative + (f" Nach {played_move_san}: {positional}" if positional else "")
-            if best_move_san and best_move_san != played_move_san:
-                parts = [f"Stockfish bevorzugt {best_move_san}."]
+                parts.append(alternative)
                 if positional:
-                    parts.append(
-                        f"Nach {played_move_san}: {positional}"
-                    )
+                    parts.append(f"Nach {played_move_san}: {positional}")
+            else:
+                parts.append(f"Stockfish bevorzugt {best_move_san}.")
+                if positional:
+                    parts.append(f"Dein Zug: {positional}")
                 if (
                     before_cp_for_mover is not None
                     and after_cp_for_mover is not None
@@ -958,11 +963,12 @@ def build_move_explanation(
                     )
                 elif not positional:
                     parts.append(
-                        "Der Vorteil liegt in der Gesamtstellung; die kurze "
-                        "Hauptvariante weist kein einzelnes taktisches Motiv aus."
+                        "Der Unterschied liegt in der Gesamtbewertung; aus der "
+                        "kurzen Hauptvariante läßt sich kein einzelner taktischer "
+                        "oder strategischer Grund sicher herauslösen."
                     )
-                return " ".join(parts)
-            return positional
+            return " ".join(parts)
+
         if classification in {"book", "best", "excellent", "good", "great", "brilliant"}:
             return positional
         return None
