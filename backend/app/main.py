@@ -2283,8 +2283,7 @@ def get_game(
                 after_mate_for_mover=after_mate,
                 best_pv=best_pv,
             )
-            if rebuilt_explanation:
-                explanation = rebuilt_explanation
+            explanation = rebuilt_explanation
         explanations_by_move[move.id] = explanation
 
     findings_by_move = {}
