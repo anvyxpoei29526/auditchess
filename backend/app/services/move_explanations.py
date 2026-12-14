@@ -877,6 +877,19 @@ def build_move_explanation(
             opponent_pv=opponent_pv,
         )
 
+    if classification == "missed_mate":
+        side_prefix = f"{move_number}." if mover_is_white else f"{move_number}..."
+        if best_move_san and best_move_san != played_move_san:
+            return (
+                f"Du hast mit {side_prefix} {played_move_san} eine forcierte "
+                f"Mattchance ausgelassen. Stockfish bevorzugt {side_prefix} "
+                f"{best_move_san}, denn dieser Zug hält die Mattdrohung aufrecht."
+            )
+        return (
+            f"Mit {side_prefix} {played_move_san} gibst du eine zuvor vorhandene "
+            "forcierte Mattchance aus der Hand."
+        )
+
     positional = _build_positional_explanation(
         before_fen=before_fen,
         after_fen=after_fen,
