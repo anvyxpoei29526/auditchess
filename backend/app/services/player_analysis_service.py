@@ -28,7 +28,7 @@ def puzzle_review_interval_days(attempts: int, failed_attempts: int = 0) -> int:
         )
     except (TypeError, ValueError):
         successful_attempts = 1
-    return min(30, 2 ** (successful_attempts - 1))
+    return min(30, 2 ** min(successful_attempts - 1, 5))
 
 
 def puzzle_review_is_due(
