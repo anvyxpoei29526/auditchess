@@ -2251,6 +2251,20 @@ def get_game(
                 except (ValueError, TypeError):
                     opponent_pv = []
 
+            best_pv = []
+            if move.pv_san:
+                try:
+                    best_board = chess.Board(move.fen_before)
+                    for token in move.pv_san.split():
+                        try:
+                            best_pv_move = best_board.parse_san(token)
+                        except (ValueError, TypeError):
+                            break
+                        best_pv.append(best_pv_move)
+                        best_board.push(best_pv_move)
+                except (ValueError, TypeError):
+                    best_pv = []
+
             rebuilt_explanation = build_move_explanation(
                 classification=move.classification,
                 before_fen=move.fen_before,
@@ -2267,6 +2281,7 @@ def get_game(
                 after_cp_for_mover=after_cp,
                 before_mate_for_mover=before_mate,
                 after_mate_for_mover=after_mate,
+                best_pv=best_pv,
             )
             if rebuilt_explanation:
                 explanation = rebuilt_explanation
