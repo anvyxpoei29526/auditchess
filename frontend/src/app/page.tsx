@@ -1521,26 +1521,7 @@ export default function Home() {
       : (selectedMove?.classification ?? null);
 
   const boardAnnotationArrows: BoardAnnotationArrow[] = [];
-  if (
-    analysisFen === null
-    && selectedMove
-    && ["inaccuracy", "mistake", "blunder", "miss", "missed_mate"].includes(selectedMove.classification)
-  ) {
-    let replyFrom = selectedMove.opponent_best_move_uci?.slice(0, 2) ?? null;
-    let replyTo = selectedMove.opponent_best_move_uci?.slice(2, 4) ?? null;
-
-    if ((!isBoardSquare(replyFrom) || !isBoardSquare(replyTo)) && selectedMove.opponent_best_move_san) {
-      try {
-        const replyBoard = new Chess(selectedMove.fen_after);
-        const parsedReply = replyBoard.move(selectedMove.opponent_best_move_san);
-        replyFrom = parsedReply?.from ?? null;
-        replyTo = parsedReply?.to ?? null;
-      } catch {
-        replyFrom = null;
-        replyTo = null;
-      }
-    }
-
+  if (analysisFen === null && selectedMove) {
     const seenArrows = new Set<string>();
     const addBoardArrow = (from: string | null | undefined, to: string | null | undefined, kind: "reply" | "attack") => {
       if (!isBoardSquare(from) || !isBoardSquare(to) || from === to) return;
@@ -1550,11 +1531,31 @@ export default function Home() {
       boardAnnotationArrows.push({ from, to, kind, key });
     };
 
-    addBoardArrow(replyFrom, replyTo, "reply");
+    const showOpponentReply = [
+      "inaccuracy", "mistake", "blunder", "miss", "missed_mate",
+    ].includes(selectedMove.classification);
+    if (showOpponentReply) {
+      let replyFrom = selectedMove.opponent_best_move_uci?.slice(0, 2) ?? null;
+      let replyTo = selectedMove.opponent_best_move_uci?.slice(2, 4) ?? null;
 
+      if ((!isBoardSquare(replyFrom) || !isBoardSquare(replyTo)) && selectedMove.opponent_best_move_san) {
+        try {
+          const replyBoard = new Chess(selectedMove.fen_after);
+          const parsedReply = replyBoard.move(selectedMove.opponent_best_move_san);
+          replyFrom = parsedReply?.from ?? null;
+          replyTo = parsedReply?.to ?? null;
+        } catch {
+          replyFrom = null;
+          replyTo = null;
+        }
+      }
+
+      addBoardArrow(replyFrom, replyTo, "reply");
+    }
+
+    // Taktische Motive werden auch bei sonst guten Zügen eingezeichnet.
+    // Widerlegte oder durch eine Mattfolge überlagerte Kandidaten bleiben verborgen.
     for (const finding of selectedMove.tactical_findings ?? []) {
-      // Widerlegte oder durch eine Mattfolge überlagerte Kandidaten
-      // dürfen keine vermeintlich sichere Angriffsgeometrie einzeichnen.
       if (["refuted", "superseded"].includes(finding.confidence)) continue;
       if (!isBoardSquare(finding.attacker_square)) continue;
       for (const target of finding.target_squares ?? []) {
@@ -2694,7 +2695,7 @@ export default function Home() {
                           </div>
                           {boardAnnotationArrows.length > 0 && (
                             <p className="mt-2 text-[10px] leading-4 text-red-300/90">
-                              Roter Pfeil: beste gegnerische Antwort. Gestrichelte Pfeile und Zielkreuze: dadurch entstehende Gabeln, Spieße oder weitere Angriffe.
+                              Durchgezogener Pfeil: beste gegnerische Antwort nach einem Fehler. Gestrichelte Pfeile mit Zielkreuzen: erkannte Gabeln, Spieße und weitere Angriffe.
                             </p>
                           )}
                           {pendingPromotion && (
