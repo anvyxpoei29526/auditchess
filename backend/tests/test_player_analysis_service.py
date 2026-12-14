@@ -251,28 +251,53 @@ class OpeningAndClockAnalysisTests(unittest.TestCase):
 """
         self.assertEqual(extract_game_clock_samples(pgn), [])
 
-    def test_opening_repertoire_is_separated_by_side(self):
-        game = SimpleNamespace(
-            id=1,
-            eco="B20",
-            opening="Sizilianische Verteidigung",
-            result="1-0",
-        )
-        moves = [
-            SimpleNamespace(color="white", classification="best"),
-            SimpleNamespace(color="black", classification="mistake"),
+    def test_opening_repertoire_is_separated_by_side_and_hides_singletons(self):
+        games = [
+            SimpleNamespace(
+                id=1,
+                eco="B20",
+                opening="Sizilianische Verteidigung",
+                result="1-0",
+            ),
+            SimpleNamespace(
+                id=2,
+                eco="B20",
+                opening="Sizilianische Verteidigung",
+                result="1-0",
+            ),
         ]
+        moves_by_game = {
+            game.id: [
+                SimpleNamespace(color="white", classification="best"),
+                SimpleNamespace(color="black", classification="mistake"),
+            ]
+            for game in games
+        }
         report = build_opening_repertoire(
-            [game],
-            {1: moves},
-            {1: ["white"]},
+            games,
+            moves_by_game,
+            {1: ["white"], 2: ["white"]},
         )
         self.assertEqual(len(report), 1)
         self.assertEqual(report[0]["eco"], "B20")
         self.assertEqual(report[0]["color"], "white")
-        self.assertEqual(report[0]["games"], 1)
+        self.assertEqual(report[0]["games"], 2)
         self.assertEqual(report[0]["score_percentage"], 100.0)
         self.assertEqual(report[0]["error_rate_percent"], 0.0)
+
+    def test_opening_used_once_is_not_in_repertoire(self):
+        game = SimpleNamespace(
+            id=3,
+            eco="B20",
+            opening="Sizilianische Verteidigung",
+            result="1-0",
+        )
+        report = build_opening_repertoire(
+            [game],
+            {3: [SimpleNamespace(color="white", classification="best")]},
+            {3: ["white"]},
+        )
+        self.assertEqual(report, [])
 
     def test_clock_report_only_counts_the_selected_player_side(self):
         game = SimpleNamespace(
