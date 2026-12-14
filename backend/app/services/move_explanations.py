@@ -596,8 +596,8 @@ def _build_best_alternative_reason(
             reasons.append(
                 f"Mit {side_prefix} {best_san} hältst du deinen {piece_name} "
                 f"zunächst auf {chess.square_name(played.from_square)}. "
-                f"{side_prefix} {played_move_san} bietet ihn dagegen zum "
-                f"sofortigen Abtausch an; {actual_positional}"
+                "Der sofortige Abtausch, der deine Bauernstruktur schwächen "
+                "würde, bleibt dadurch zunächst aus."
             )
 
         # Ein nachweisbarer Nettomaterialvorteil der besten Variante.
