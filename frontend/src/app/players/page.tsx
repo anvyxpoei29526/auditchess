@@ -79,6 +79,36 @@ type PlayerIntelligence = {
     accuracy_percent: number | null;
     average_centipawn_loss_pawns: number | null;
   }[];
+  opening_repertoire: {
+    eco: string | null;
+    opening: string;
+    color: "white" | "black";
+    games: number;
+    wins: number;
+    draws: number;
+    losses: number;
+    score_percentage: number | null;
+    accuracy_percent: number | null;
+    error_rate_percent: number | null;
+  }[];
+  clock_analysis: {
+    available: boolean;
+    annotated_games: number;
+    moves_with_clock: number;
+    average_thinking_seconds: number | null;
+    median_thinking_seconds: number | null;
+    longest_thinking_moves: {
+      game_id: number;
+      date: string | null;
+      move_number: number;
+      color: string;
+      san: string;
+      seconds: number;
+      classification: string;
+      phase: string;
+    }[];
+    note: string;
+  };
   learning_examples: {
     game_id: number;
     date: string | null;
@@ -278,6 +308,15 @@ function formatPawns(value: number | null) {
   return value === null ? "–" : `${value.toFixed(2)}`;
 }
 
+function formatDurationSeconds(value: number | null) {
+  if (value === null) return "–";
+  const seconds = Math.max(0, Math.round(value));
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.floor(seconds / 60);
+  const remainder = seconds % 60;
+  return remainder ? `${minutes} min ${remainder} s` : `${minutes} min`;
+}
+
 function resultLabel(result: string) {
   if (result === "1-0") return "Weiß gewinnt";
   if (result === "0-1") return "Schwarz gewinnt";
@@ -356,6 +395,9 @@ export default function PlayersPage() {
   const [suggestionsOpen, setSuggestionsOpen] = useState(true);
   const [puzzles, setPuzzles] = useState<PlayerPuzzle[]>([]);
   const [puzzleIndex, setPuzzleIndex] = useState(0);
+  const [puzzlePhaseFilter, setPuzzlePhaseFilter] = useState<
+    "all" | "opening" | "middlegame" | "endgame"
+  >("all");
   const [selectedPuzzleSquare, setSelectedPuzzleSquare] = useState<string | null>(null);
   const [legalPuzzleTargets, setLegalPuzzleTargets] = useState<string[]>([]);
   const [puzzleFen, setPuzzleFen] = useState("");
@@ -457,7 +499,7 @@ export default function PlayersPage() {
       setPuzzleResult(null);
       try {
         const response = await fetch(
-          `${API}/api/players/puzzles?name=${encodeURIComponent(playerName)}&limit=100`,
+          `${API}/api/players/puzzles?name=${encodeURIComponent(playerName)}&limit=100${puzzlePhaseFilter === "all" ? "" : `&phase=${puzzlePhaseFilter}`}`,
           { cache: "no-store", signal: controller.signal }
         );
         const payload = await response.json().catch(() => null);
@@ -509,7 +551,7 @@ export default function PlayersPage() {
       active = false;
       controller.abort();
     };
-  }, [report?.player]);
+  }, [report?.player, puzzlePhaseFilter]);
 
   const currentPuzzle = puzzles[puzzleIndex] ?? null;
 
@@ -1424,6 +1466,122 @@ export default function PlayersPage() {
             </section>
 
             <section className="grid gap-6 xl:grid-cols-2">
+              <div className="rounded-3xl border border-slate-800/90 bg-[#111b2b] p-6">
+                <div className="text-xs font-semibold tracking-[0.18em] text-sky-300">
+                  ERÖFFNUNGS-REPERTOIRE
+                </div>
+                <h3 className="mt-2 text-xl font-semibold text-white">
+                  Deine Eröffnungen mit Weiß und Schwarz
+                </h3>
+                <p className="mt-1 text-sm leading-6 text-slate-400">
+                  Ergebnisse, Accuracy und Fehlerquote aus den tatsächlich importierten Eröffnungsangaben.
+                </p>
+                {report.opening_repertoire.length === 0 ? (
+                  <p className="mt-5 rounded-xl border border-dashed border-slate-700 p-4 text-sm text-slate-500">
+                    Für Deine Partien sind noch keine ECO- oder Eröffnungsnamen hinterlegt.
+                  </p>
+                ) : (
+                  <div className="mt-4 space-y-2">
+                    {report.opening_repertoire.map((opening) => (
+                      <div
+                        key={[opening.eco ?? "ohne-eco", opening.opening, opening.color].join("-")}
+                        className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 rounded-xl border border-slate-800 bg-[#0a1322]/80 p-3"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-[10px] font-semibold text-slate-500">
+                              {opening.eco ?? "ECO –"}
+                            </span>
+                            <span className="rounded-full border border-slate-700 px-2 py-0.5 text-[10px] text-slate-400">
+                              {opening.color === "white" ? "Weiß" : "Schwarz"}
+                            </span>
+                          </div>
+                          <div className="mt-1 truncate text-sm font-semibold text-slate-100">
+                            {opening.opening}
+                          </div>
+                          <div className="mt-1 text-[11px] text-slate-500">
+                            {opening.games} Partien · {opening.wins} S · {opening.draws} R · {opening.losses} N
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <div className="text-sm font-bold tabular-nums text-emerald-300">
+                            {formatPercent(opening.score_percentage)}
+                          </div>
+                          <div className="mt-1 text-[10px] text-slate-500">
+                            Ergebnisquote
+                          </div>
+                          <div className="mt-2 text-xs tabular-nums text-slate-300">
+                            {formatPercent(opening.accuracy_percent)} Accuracy
+                          </div>
+                          <div className="mt-1 text-[10px] tabular-nums text-slate-500">
+                            {formatPercent(opening.error_rate_percent)} Fehler
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-3xl border border-slate-800/90 bg-[#111b2b] p-6">
+                <div className="text-xs font-semibold tracking-[0.18em] text-amber-300">
+                  ZEITMANAGEMENT
+                </div>
+                <h3 className="mt-2 text-xl font-semibold text-white">
+                  Deine Bedenkzeiten
+                </h3>
+                <p className="mt-1 text-sm leading-6 text-slate-400">
+                  Nur aus echten Uhrkommentaren der PGN-Dateien berechnet.
+                </p>
+                {report.clock_analysis.available ? (
+                  <>
+                    <div className="mt-4 grid grid-cols-2 gap-3">
+                      <div className="rounded-xl border border-slate-800 bg-[#0a1322] p-3">
+                        <div className="text-[11px] text-slate-500">Durchschnitt</div>
+                        <div className="mt-1 text-2xl font-bold tabular-nums text-white">
+                          {formatDurationSeconds(report.clock_analysis.average_thinking_seconds)}
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-slate-800 bg-[#0a1322] p-3">
+                        <div className="text-[11px] text-slate-500">Median</div>
+                        <div className="mt-1 text-2xl font-bold tabular-nums text-white">
+                          {formatDurationSeconds(report.clock_analysis.median_thinking_seconds)}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="mt-3 text-xs text-slate-500">
+                      {report.clock_analysis.moves_with_clock} eigene Züge mit Uhrzeit aus {report.clock_analysis.annotated_games} Partien.
+                    </div>
+                    {report.clock_analysis.longest_thinking_moves.length > 0 && (
+                      <div className="mt-4 space-y-2">
+                        <div className="text-xs font-semibold text-slate-300">
+                          Längste Bedenkzeiten
+                        </div>
+                        {report.clock_analysis.longest_thinking_moves.slice(0, 4).map((move, index) => (
+                          <div key={[move.game_id, move.move_number, index].join("-")} className="flex items-center justify-between gap-3 rounded-lg bg-[#0a1322] px-3 py-2 text-xs">
+                            <span className="min-w-0 truncate text-slate-300">
+                              {move.move_number}{move.color === "white" ? "." : "..."} {move.san} · {phaseLabel(move.phase)}
+                            </span>
+                            <span className="shrink-0 font-semibold tabular-nums text-amber-200">
+                              {formatDurationSeconds(move.seconds)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <p className="mt-5 rounded-xl border border-dashed border-slate-700 p-4 text-sm leading-6 text-slate-500">
+                    {report.clock_analysis.note}
+                  </p>
+                )}
+                <p className="mt-4 text-[11px] leading-5 text-slate-500">
+                  Ohne gespeicherte [%clk]-Kommentare und eine einfache Zeitkontrolle läßt sich die Bedenkzeit nicht zuverlässig rekonstruieren.
+                </p>
+              </div>
+            </section>
+
+            <section className="grid gap-6 xl:grid-cols-2">
               <div className="rounded-2xl border border-slate-800 bg-[#111b2b] p-6">
                 <h3 className="text-lg font-semibold">
                   Zugqualität
@@ -1598,6 +1756,25 @@ export default function PlayersPage() {
                     <div className="text-[10px] text-slate-500">Offen</div>
                   </div>
                 </div>
+              </div>
+
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+                <label className="flex items-center gap-2 text-xs text-slate-400">
+                  Spielphase
+                  <select
+                    value={puzzlePhaseFilter}
+                    onChange={(event) => setPuzzlePhaseFilter(event.target.value as "all" | "opening" | "middlegame" | "endgame")}
+                    className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-200 outline-none transition focus:border-emerald-500"
+                  >
+                    <option value="all">Alle Phasen</option>
+                    <option value="opening">Eröffnung</option>
+                    <option value="middlegame">Mittelspiel</option>
+                    <option value="endgame">Endspiel</option>
+                  </select>
+                </label>
+                <span className="text-[11px] text-slate-500">
+                  Die Aufgaben werden passend zur gewählten Phase neu zusammengestellt.
+                </span>
               </div>
 
               {puzzleLoading ? (
