@@ -213,6 +213,8 @@ type PuzzleAttemptResult = {
   best_move_san?: string;
   best_line_san?: string | null;
   explanation?: string | null;
+  opponent_reply_line_san?: string | null;
+  evaluation_gap_pawns?: number | null;
   attempts: number;
   failed_attempts: number;
   solved: boolean;
@@ -1428,63 +1430,105 @@ export default function PlayersPage() {
 
               <div className="mt-5 grid gap-3 md:grid-cols-3">
                 {report.phase_breakdown.map((phase) => {
-                  const phaseColor =
-                    phase.phase === "opening"
-                      ? "bg-sky-400"
-                      : phase.phase === "middlegame"
-                        ? "bg-violet-400"
-                        : "bg-amber-400";
+                  const phaseStyle = {
+                    opening: {
+                      accent: "text-sky-300",
+                      border: "border-sky-900/60",
+                      badge: "bg-sky-950/50",
+                      bar: "bg-sky-400",
+                    },
+                    middlegame: {
+                      accent: "text-violet-300",
+                      border: "border-violet-900/60",
+                      badge: "bg-violet-950/50",
+                      bar: "bg-violet-400",
+                    },
+                    endgame: {
+                      accent: "text-amber-300",
+                      border: "border-amber-900/60",
+                      badge: "bg-amber-950/50",
+                      bar: "bg-amber-400",
+                    },
+                  }[phase.phase];
                   return (
-                    <div
+                    <article
                       key={phase.phase}
-                      className="rounded-2xl border border-slate-700/80 bg-[#0a1322]/80 p-4"
+                      className={`flex h-full min-w-0 flex-col rounded-2xl border ${phaseStyle.border} bg-[#0a1322]/90 p-4 shadow-lg shadow-black/10`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <h4 className="font-semibold text-slate-100">{phase.label}</h4>
-                        <span className="rounded-full bg-slate-800 px-2.5 py-1 text-xs text-slate-400">
+                        <div className={`text-xs font-bold tracking-[0.12em] ${phaseStyle.accent}`}>
+                          {phase.label.toUpperCase()}
+                        </div>
+                        <span className={`rounded-lg px-2.5 py-1 text-[11px] font-medium text-slate-300 ${phaseStyle.badge}`}>
                           {phase.games_count} Partien
                         </span>
                       </div>
-                      <div className="mt-4 grid grid-cols-2 gap-3">
-                        <div>
-                          <div className="text-xs text-slate-500">Accuracy</div>
-                          <div className="mt-1 text-2xl font-bold tabular-nums text-emerald-300">
+
+                      <div className="mt-4 grid grid-cols-2 gap-2">
+                        <div className="min-w-0 rounded-xl bg-slate-900/80 p-3">
+                          <div className="text-[11px] text-slate-500">Accuracy</div>
+                          <div className="mt-1 truncate text-2xl font-bold tabular-nums text-emerald-300">
                             {formatPercent(phase.accuracy_percent)}
                           </div>
                         </div>
-                        <div>
-                          <div className="text-xs text-slate-500">Fehlerquote</div>
-                          <div className="mt-1 text-2xl font-bold tabular-nums text-white">
+                        <div className="min-w-0 rounded-xl bg-slate-900/80 p-3">
+                          <div className="text-[11px] text-slate-500">Fehlerquote</div>
+                          <div className="mt-1 truncate text-2xl font-bold tabular-nums text-white">
                             {formatPercent(phase.error_rate_percent)}
                           </div>
                         </div>
-                        <div className="text-right">
-                          <div className="text-xs text-slate-500">Spielerzüge</div>
-                          <div className="mt-1 text-lg font-semibold tabular-nums text-slate-200">
+                      </div>
+
+                      <div className="mt-4">
+                        <div className="mb-2 flex items-center justify-between gap-2 text-xs">
+                          <span className="text-slate-400">Kritische Züge</span>
+                          <span className="font-semibold tabular-nums text-slate-200">
+                            {phase.error_moves}
+                          </span>
+                        </div>
+                        <div
+                          className="h-2 overflow-hidden rounded-full bg-slate-800"
+                          role="progressbar"
+                          aria-label={`Fehlerquote in der Phase ${phase.label}`}
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={Math.min(100, Math.max(0, phase.error_rate_percent ?? 0))}
+                        >
+                          <div
+                            className={`h-full rounded-full transition-all ${phaseStyle.bar}`}
+                            style={{
+                              width: `${Math.min(100, Math.max(0, phase.error_rate_percent ?? 0))}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="mt-auto grid grid-cols-3 gap-2 border-t border-slate-800 pt-4">
+                        <div className="min-w-0">
+                          <div className="text-[10px] leading-4 text-slate-500">Spielerzüge</div>
+                          <div className="mt-1 text-sm font-semibold tabular-nums text-slate-200">
                             {phase.player_moves}
                           </div>
                         </div>
-                      </div>
-                      <div className="mt-4 h-2 overflow-hidden rounded-full bg-slate-800">
-                        <div
-                          className={`h-full rounded-full ${phaseColor}`}
-                          style={{
-                            width: `${Math.min(100, Math.max(0, phase.error_rate_percent ?? 0))}%`,
-                          }}
-                        />
-                      </div>
-                      <div className="mt-3 flex flex-wrap justify-between gap-2 text-xs text-slate-500">
-                        <span>{phase.error_moves} kritische Züge</span>
-                        <span>
-                          Ø Verlust {formatPawns(phase.average_centipawn_loss_pawns)}
-                        </span>
+                        <div className="min-w-0">
+                          <div className="text-[10px] leading-4 text-slate-500">Beste / gute</div>
+                          <div className="mt-1 text-sm font-semibold tabular-nums text-emerald-300">
+                            {formatPercent(phase.best_or_good_rate_percent)}
+                          </div>
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[10px] leading-4 text-slate-500">Ø Verlust</div>
+                          <div className="mt-1 text-sm font-semibold tabular-nums text-slate-200">
+                            {formatPawns(phase.average_centipawn_loss_pawns)}
+                          </div>
+                        </div>
                       </div>
                       {phase.quality_moves === 0 && (
-                        <p className="mt-2 text-xs text-slate-600">
-                          Noch keine auswertbaren Züge in dieser Phase.
+                        <p className="mt-3 text-xs text-slate-500">
+                          Noch keine auswertbaren Züge.
                         </p>
                       )}
-                    </div>
+                    </article>
                   );
                 })}
               </div>
@@ -1999,6 +2043,27 @@ export default function PlayersPage() {
                           <span className="mt-1 block text-xs text-amber-200/70">
                             Du kannst einen weiteren Zug versuchen oder Dir die Lösung zeigen lassen.
                           </span>
+                        )}
+                      </div>
+                    )}
+
+                    {!puzzleResult?.correct && !puzzleResult?.revealed && puzzleResult?.explanation && (
+                      <div className="mt-3 rounded-xl border border-amber-900/60 bg-[#171525] p-4">
+                        <div className="text-[11px] font-bold tracking-[0.12em] text-amber-300">
+                          WARUM DIESER ZUG NICHT AUSREICHT
+                        </div>
+                        <p className="mt-2 text-sm leading-6 text-slate-200">
+                          {puzzleResult.explanation}
+                        </p>
+                        {puzzleResult.opponent_reply_line_san && (
+                          <div className="mt-3 rounded-lg bg-slate-950/70 px-3 py-2">
+                            <div className="text-[10px] font-semibold tracking-wide text-slate-500">
+                              ENGINE-GEGENFORTSETZUNG
+                            </div>
+                            <div className="mt-1 break-words font-mono text-sm leading-6 text-amber-100">
+                              {puzzleResult.opponent_reply_line_san}
+                            </div>
+                          </div>
                         )}
                       </div>
                     )}
