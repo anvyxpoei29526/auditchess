@@ -554,6 +554,8 @@ def _build_best_alternative_reason(
         if best_piece is None:
             return None
         best_board.push(best)
+        actual_board = before.copy(stack=False)
+        actual_board.push(played)
         best_reply = list(best_pv[1:])
         side_prefix = f"{move_number}." if mover_is_white else f"{move_number}..."
         reasons: list[str] = []
@@ -607,8 +609,6 @@ def _build_best_alternative_reason(
 
         # Der Kandidatenzug verbessert die Kontrolle über das Zentrum stärker
         # als der tatsächlich gespielte Zug.
-        actual_board = chess.Board(before_fen)
-        actual_board.push(played)
         best_central = _central_control_count(best_board, before.turn)
         actual_central = _central_control_count(actual_board, before.turn)
         if best_central > actual_central:
