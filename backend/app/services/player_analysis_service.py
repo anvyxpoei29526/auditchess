@@ -870,7 +870,7 @@ def build_player_intelligence(
             "Buchzüge werden separat ausgewiesen und nicht in die Fehlerquote eingerechnet.",
             "Brilliant und Great sind AuditChess-eigene Engine-Heuristiken.",
             "Forced-loss-Züge werden weder als neu verursachte Fehler noch für die Accuracy gezählt, da die Stellung bereits zuvor verloren war.",
-            "Die Accuracy ist ein gewichteter Mittelwert der Zugklassen: Brilliant 100, Great 98, Best 96, Excellent 92, Good 85, Inaccuracy 65, Miss 45, Mistake 40, Missed Mate 20, Blunder 0. Buchzüge, nicht klassifizierte Züge und bereits verlorene Stellungen bleiben außen vor.",
+            "Die Accuracy ist ein gewichteter Mittelwert der Zugklassen: Brilliant 100, Great 96, Best 92, Excellent 86, Good 78, Inaccuracy 45, Mistake 20, Miss 15, Missed Mate 5, Blunder 0. Buchzüge, nicht klassifizierte Züge und bereits verlorene Stellungen bleiben außen vor.",
             "Der durchschnittliche Centipawn-Verlust berücksichtigt nur Züge mit zwei verfügbaren Centipawn-Bewertungen.",
             "Taktische Hinweise untersuchen die beste Engine-Antwort nach einem Spielerzug. Kandidaten sind kein Beweis für einen Materialgewinn.",
             "Die Spielphasen werden aus Zugnummer und Figurenmaterial heuristisch bestimmt: Eröffnung bis Zug 12, Endspiel bei stark reduziertem Material, dazwischen Mittelspiel.",
