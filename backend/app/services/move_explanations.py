@@ -1001,23 +1001,28 @@ def build_move_explanation(
         if classification == "inaccuracy":
             if alternative:
                 return alternative + (f" Nach {played_move_san}: {positional}" if positional else "")
-            if positional and best_move_san and best_move_san != played_move_san:
-                return f"Stockfish bevorzugt {best_move_san}. {positional}"
             if best_move_san and best_move_san != played_move_san:
+                parts = [f"Stockfish bevorzugt {best_move_san}."]
+                if positional:
+                    parts.append(
+                        f"Nach {played_move_san}: {positional}"
+                    )
                 if (
                     before_cp_for_mover is not None
                     and after_cp_for_mover is not None
                     and before_cp_for_mover - after_cp_for_mover >= 10
                 ):
                     loss = before_cp_for_mover - after_cp_for_mover
-                    return (
-                        f"Stockfish bevorzugt {best_move_san}. Nach diesem Zug "
-                        f"steht deine Seite laut Engine rund {_format_pawns(loss)} "
-                        "Bauern schlechter als nach der besten Fortsetzung. "
-                        "Ein einzelnes taktisches Motiv läßt sich aus der "
-                        "berechneten Hauptvariante nicht sicher herauslösen."
+                    parts.append(
+                        f"Die beste Fortsetzung hält deine Stellung laut Engine "
+                        f"um etwa {_format_pawns(loss)} Bauern besser."
                     )
-                return f"Stockfish bevorzugt {best_move_san}; ein einzelner taktischer oder struktureller Grund ist aus dieser Variante nicht sicher abzuleiten."
+                elif not positional:
+                    parts.append(
+                        "Der Vorteil liegt in der Gesamtstellung; die kurze "
+                        "Hauptvariante weist kein einzelnes taktisches Motiv aus."
+                    )
+                return " ".join(parts)
             return positional
         if classification in {"book", "best", "excellent", "good", "great", "brilliant"}:
             return positional
