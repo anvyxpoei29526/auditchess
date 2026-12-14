@@ -1081,6 +1081,18 @@ def build_player_intelligence(
             "evaluation_loss_cp": move.evaluation_loss_cp,
         })
 
+    opening_repertoire = build_opening_repertoire(
+        completed_games,
+        moves_by_game,
+        game_sides,
+    )
+    clock_analysis = build_clock_analysis(
+        completed_games,
+        moves_by_game,
+        game_sides,
+        games_by_id,
+    )
+
     weakness_report = build_weakness_report(
         classification_counts,
         phase_breakdown,
@@ -1133,6 +1145,8 @@ def build_player_intelligence(
             "examples": tactical_examples,
         },
         "phase_breakdown": phase_breakdown,
+        "opening_repertoire": opening_repertoire,
+        "clock_analysis": clock_analysis,
         "weakness_report": weakness_report,
         "training_plan": training_plan,
         "learning_examples": learning_examples,
@@ -1148,6 +1162,8 @@ def build_player_intelligence(
             "Taktische Hinweise untersuchen die beste Engine-Antwort nach einem Spielerzug. Kandidaten sind kein Beweis für einen Materialgewinn.",
             "Die Spielphasen werden aus Zugnummer und Figurenmaterial heuristisch bestimmt: Eröffnung bis Zug 12, Endspiel bei stark reduziertem Material, dazwischen Mittelspiel.",
             "Ein früher Damentausch allein macht eine Stellung noch nicht zum Endspiel; maßgeblich ist zusätzlich das verbleibende Figurenmaterial.",
+            "Das Eröffnungsrepertoire gruppiert vorhandene ECO- und Eröffnungsnamen getrennt nach Weiß und Schwarz.",
+            clock_analysis["note"],
             "Die Fehlerquote je Phase und Partie zählt Ungenauigkeiten, Fehler, Patzer, Misses und verpasste Mattmöglichkeiten; Buchzüge sind nicht im Nenner.",
             "Der Partieverlauf verwendet das PGN-Partiedatum, ersatzweise den Importzeitpunkt; der gleitende Wert fasst bis zu fünf Partien gewichtet nach Spielerzügen zusammen.",
             "Die Lernbeispiele zeigen höchstens sechs eigene kritische Züge, nach Schwere und Bewertungsverlust geordnet.",
