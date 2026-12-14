@@ -91,6 +91,21 @@ type PlayerIntelligence = {
     accuracy_percent: number | null;
     error_rate_percent: number | null;
   }[];
+  opening_repertoire_summary: {
+    games_total: number;
+    games_named: number;
+    games_from_reference: number;
+    games_from_pgn: number;
+    games_without_name: number;
+    unique_openings: number;
+    repeated_openings: number;
+    single_use_openings: number;
+  };
+  opening_database: {
+    entries: number;
+    eco_codes: number;
+    names: number;
+  };
   clock_analysis: {
     available: boolean;
     annotated_games: number;
@@ -1546,11 +1561,30 @@ export default function PlayersPage() {
                   Deine Eröffnungen mit Weiß und Schwarz
                 </h3>
                 <p className="mt-1 text-xs leading-5 text-slate-400">
-                  Ergebnisse und Zugqualität nach Eröffnung.
+                  Nur Eröffnungen, die Du mindestens zweimal mit derselben Farbe gespielt hast.
+                </p>
+                <div className="mt-4 flex flex-wrap gap-x-3 gap-y-1 rounded-xl bg-slate-900/70 px-3 py-2 text-[11px] text-slate-400">
+                  <span>
+                    Referenz: <strong className="text-slate-200">{report.opening_database.entries.toLocaleString("de-DE")}</strong> Varianten
+                  </span>
+                  <span>
+                    <strong className="text-slate-200">{report.opening_database.eco_codes.toLocaleString("de-DE")}</strong> ECO-Codes
+                  </span>
+                  <span>
+                    <strong className="text-slate-200">{report.opening_database.names.toLocaleString("de-DE")}</strong> Namen
+                  </span>
+                </div>
+                <p className="mt-2 text-[11px] leading-5 text-slate-500">
+                  In {report.opening_repertoire_summary.games_total} Partien erkannt:
+                  {" "}{report.opening_repertoire_summary.games_named} mit Eröffnungsnamen,
+                  {" "}{report.opening_repertoire_summary.games_from_reference} davon über die Zugfolge zugeordnet.
+                  {" "}{report.opening_repertoire_summary.single_use_openings} einmalige Einträge ausgeblendet.
                 </p>
                 {report.opening_repertoire.length === 0 ? (
                   <p className="mt-5 rounded-xl border border-dashed border-slate-700 p-4 text-sm text-slate-500">
-                    Für Deine Partien sind noch keine ECO- oder Eröffnungsnamen hinterlegt.
+                    {report.opening_repertoire_summary.games_named === 0
+                      ? "Für diese Partien ließ sich noch kein Eröffnungsname zuordnen. Die PGN-Zugfolgen und ECO-Angaben werden beim Import geprüft."
+                      : "Noch keine Eröffnung mindestens zweimal mit derselben Farbe gespielt. Einmalige Eröffnungen werden absichtlich nicht in das Repertoire aufgenommen."}
                   </p>
                 ) : (
                   <div className="mt-4 max-h-[28rem] space-y-2 overflow-y-auto pr-1">
