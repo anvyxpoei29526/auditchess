@@ -180,6 +180,168 @@ def _rook_file_status(
     return "halb offene" if enemy_pawns else "offene"
 
 
+
+def _pawn_structure_profile(
+    board: chess.Board,
+    color: chess.Color,
+) -> dict:
+    """Erfaßt einfache, belastbare Merkmale der Bauernstruktur."""
+    pawns = list(board.pieces(chess.PAWN, color))
+    files = {chess.square_file(square) for square in pawns}
+    isolated = []
+    for square in pawns:
+        file_index = chess.square_file(square)
+        if file_index - 1 not in files and file_index + 1 not in files:
+            isolated.append(square)
+
+    doubled = {
+        file_index: count
+        for file_index in files
+        if (count := sum(
+            1 for square in pawns
+            if chess.square_file(square) == file_index
+        )) > 1
+    }
+
+    islands = 0
+    previous_file = -2
+    for file_index in sorted(files):
+        if file_index != previous_file + 1:
+            islands += 1
+        previous_file = file_index
+
+    return {"isolated": set(isolated), "doubled": doubled, "islands": islands}
+
+
+def _build_piece_pressure_explanation(
+    *,
+    after_fen: str,
+    played_move_uci: str,
+    opponent_pv: list[chess.Move] | None,
+) -> str | None:
+    """Erkennt, ob der gezogene Stein eine gegnerische Figur angreift."""
+    try:
+        after = chess.Board(after_fen)
+        move = chess.Move.from_uci(played_move_uci)
+        moved_piece = after.piece_at(move.to_square)
+        if moved_piece is None:
+            return None
+
+        targets = []
+        for square in after.attacks(move.to_square):
+            target = after.piece_at(square)
+            if target and target.color != moved_piece.color and target.piece_type != chess.KING:
+                targets.append((square, target))
+
+        if not targets:
+            return None
+
+        reply = (opponent_pv or [None])[0]
+        if reply is not None and reply in after.legal_moves:
+            for square, target in targets:
+                if reply.from_square == square and not after.is_capture(reply):
+                    target_name = PIECE_NAMES[target.piece_type]
+                    destination = chess.square_name(reply.to_square)
+                    if moved_piece.piece_type == chess.PAWN:
+                        return (
+                            f"Der Bauer auf {chess.square_name(move.to_square)} "
+                            f"greift den gegnerischen {target_name} auf "
+                            f"{chess.square_name(square)} an. Stockfishs beste "
+                            f"Antwort zieht ihn nach {destination} zurück."
+                        )
+                    return (
+                        f"Dein {PIECE_NAMES[moved_piece.piece_type]} greift den "
+                        f"{target_name} auf {chess.square_name(square)} an und "
+                        f"zwingt ihn zum Rückzug nach {destination}."
+                    )
+
+        square, target = targets[0]
+        target_name = PIECE_NAMES[target.piece_type]
+        if moved_piece.piece_type == chess.PAWN:
+            return (
+                f"Der Bauer auf {chess.square_name(move.to_square)} greift den "
+                f"gegnerischen {target_name} auf {chess.square_name(square)} "
+                "an und setzt ihn unter Druck."
+            )
+        return (
+            f"Dein {PIECE_NAMES[moved_piece.piece_type]} greift den "
+            f"{target_name} auf {chess.square_name(square)} an."
+        )
+    except (ValueError, TypeError, IndexError):
+        return None
+
+
+def _build_exchange_structure_explanation(
+    *,
+    before_fen: str,
+    after_fen: str,
+    mover_is_white: bool,
+    opponent_pv: list[chess.Move] | None,
+) -> str | None:
+    """Erkennt eine Figurentauschfolge, die nachweislich Bauernschwächen hinterläßt."""
+    try:
+        before = chess.Board(before_fen)
+        board = chess.Board(after_fen)
+        mover = chess.WHITE if mover_is_white else chess.BLACK
+        line = list(opponent_pv or [])
+        if not before.is_valid() or not board.is_valid() or board.turn == mover or len(line) < 2:
+            return None
+
+        capture, recapture = line[0], line[1]
+        if capture not in board.legal_moves or not board.is_capture(capture):
+            return None
+        captured_square = _capture_square(board, capture)
+        captured_piece = board.piece_at(captured_square)
+        if captured_piece is None or captured_piece.color != mover:
+            return None
+
+        board.push(capture)
+        if (
+            recapture not in board.legal_moves
+            or not board.is_capture(recapture)
+            or recapture.to_square != capture.to_square
+        ):
+            return None
+        if board.piece_at(recapture.to_square) is None:
+            return None
+        board.push(recapture)
+
+        initial = _pawn_structure_profile(before, mover)
+        final = _pawn_structure_profile(board, mover)
+        new_isolated = final["isolated"] - initial["isolated"]
+        new_doubled = {
+            file_index: count
+            for file_index, count in final["doubled"].items()
+            if count > initial["doubled"].get(file_index, 0)
+        }
+        more_islands = final["islands"] > initial["islands"]
+        if not new_isolated and not new_doubled and not more_islands:
+            return None
+
+        san_board = chess.Board(after_fen)
+        capture_san = san_board.san(capture)
+        san_board.push(capture)
+        recapture_san = san_board.san(recapture)
+
+        consequences = []
+        if new_isolated:
+            squares = ", ".join(chess.square_name(sq) for sq in sorted(new_isolated))
+            consequences.append(f"einen isolierten Bauern auf {squares}")
+        if new_doubled:
+            files_text = ", ".join(chess.FILE_NAMES[file_index] for file_index in sorted(new_doubled))
+            consequences.append(f"Doppelbauern auf der {files_text}-Linie")
+        if more_islands and not new_isolated:
+            consequences.append("einen stärker zersplitterten Bauernverband")
+
+        return (
+            f"Der Figurentausch {capture_san} {recapture_san} schadet dir auch "
+            f"positionell: Danach hast du {' und '.join(consequences)}. "
+            "Diese Bauern sind schwerer zu decken und können im Endspiel "
+            "zu langfristigen Schwächen werden."
+        )
+    except (ValueError, TypeError, IndexError):
+        return None
+
 def _build_positional_explanation(
     *,
     before_fen: str,
@@ -188,6 +350,7 @@ def _build_positional_explanation(
     mover_is_white: bool,
     played_move_uci: str,
     played_move_san: str,
+    opponent_pv: list[chess.Move] | None = None,
 ) -> str | None:
     """
     Beschreibt nur Stellungsverbesserungen, die sich aus beiden Stellungen
@@ -216,6 +379,23 @@ def _build_positional_explanation(
         side_prefix = f"{move_number}." if mover_is_white else f"{move_number}..."
         move_label = f"{side_prefix} {played_move_san}"
         parts: list[str] = []
+
+        pressure = _build_piece_pressure_explanation(
+            after_fen=after_fen,
+            played_move_uci=played_move_uci,
+            opponent_pv=opponent_pv,
+        )
+        if pressure:
+            parts.append(pressure)
+
+        exchange = _build_exchange_structure_explanation(
+            before_fen=before_fen,
+            after_fen=after_fen,
+            mover_is_white=mover_is_white,
+            opponent_pv=opponent_pv,
+        )
+        if exchange:
+            parts.append(exchange)
 
         if piece.piece_type == chess.KING:
             before_safety = _king_safety_profile(before, color)
@@ -552,17 +732,35 @@ def build_move_explanation(
             opponent_pv=opponent_pv,
         )
 
+    positional = _build_positional_explanation(
+        before_fen=before_fen,
+        after_fen=after_fen,
+        move_number=move_number,
+        mover_is_white=mover_is_white,
+        played_move_uci=played_move_uci,
+        played_move_san=played_move_san,
+        opponent_pv=opponent_pv,
+    )
+
     if classification not in {"mistake", "blunder"}:
+        if classification == "inaccuracy" and positional:
+            if best_move_san and best_move_san != played_move_san:
+                return f"Stockfish bevorzugt {best_move_san}. {positional}"
+            return positional
         if classification in {"book", "best", "excellent", "good", "great", "brilliant"}:
-            return _build_positional_explanation(
-                before_fen=before_fen,
-                after_fen=after_fen,
-                move_number=move_number,
-                mover_is_white=mover_is_white,
-                played_move_uci=played_move_uci,
-                played_move_san=played_move_san,
+            if positional:
+                return positional
+            return (
+                "Stockfish bewertet diesen Zug als "
+                f"{classification}. Einen einzelnen strategischen Grund "
+                "kann man aus der berechneten Stellung nicht sicher ableiten."
             )
-        return None
+        return positional
+
+    if positional:
+        if best_move_san and best_move_san != played_move_san:
+            return f"Stockfish bevorzugt {best_move_san}. {positional}"
+        return positional
 
     side_prefix = f"{move_number}." if mover_is_white else f"{move_number}..."
     played = f"{side_prefix} {played_move_san}"
