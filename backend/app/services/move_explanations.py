@@ -519,6 +519,123 @@ def _build_positional_explanation(
     except (ValueError, TypeError, IndexError):
         return None
 
+
+def _build_best_alternative_reason(
+    *,
+    before_fen: str,
+    played_move_uci: str,
+    played_move_san: str,
+    best_move_san: str | None,
+    best_pv: list[chess.Move] | None,
+    opponent_pv: list[chess.Move] | None,
+    actual_positional: str | None,
+    move_number: int,
+    mover_is_white: bool,
+) -> str | None:
+    """Erklärt den Vorteil des besten Kandidatenzuges anhand belegbarer Motive."""
+    if not best_pv:
+        return None
+
+    try:
+        before = chess.Board(before_fen)
+        played = chess.Move.from_uci(played_move_uci)
+        best = best_pv[0]
+        if (
+            not before.is_valid()
+            or played not in before.legal_moves
+            or best not in before.legal_moves
+            or best == played
+        ):
+            return None
+
+        best_san = best_move_san or before.san(best)
+        best_board = before.copy(stack=False)
+        best_piece = best_board.piece_at(best.from_square)
+        if best_piece is None:
+            return None
+        best_board.push(best)
+        best_reply = list(best_pv[1:])
+        side_prefix = f"{move_number}." if mover_is_white else f"{move_number}..."
+        reasons: list[str] = []
+
+        # Konkreter Angriff auf eine Figur, deren Rückzug die Engine empfiehlt.
+        pressure = _build_piece_pressure_explanation(
+            after_fen=best_board.fen(),
+            played_move_uci=best.uci(),
+            opponent_pv=best_reply,
+        )
+        if pressure:
+            reasons.append(pressure)
+
+        # Der Kandidatenzug verbessert die Kontrolle über das Zentrum stärker
+        # als der tatsächlich gespielte Zug.
+        actual_board = chess.Board(before_fen)
+        actual_board.push(played)
+        best_central = _central_control_count(best_board, before.turn)
+        actual_central = _central_control_count(actual_board, before.turn)
+        if best_central > actual_central:
+            reasons.append(
+                f"Zug {best_san} kontrolliert danach {best_central} der vier "
+                f"zentralen Felder statt {actual_central} nach {played_move_san}."
+            )
+
+        # Eine Alternative hält die Figur zurück, die der gespielte Zug
+        # unmittelbar zum strukturell nachteiligen Abtausch anbietet.
+        played_piece = before.piece_at(played.from_square)
+        if (
+            actual_positional
+            and "Bauernstruktur" in actual_positional
+            and played_piece is not None
+            and best_board.piece_at(played.from_square) == played_piece
+            and opponent_pv
+            and opponent_pv[0] in actual_board.legal_moves
+            and actual_board.is_capture(opponent_pv[0])
+            and opponent_pv[0].to_square == played.to_square
+        ):
+            piece_name = PIECE_NAMES[played_piece.piece_type]
+            reasons.append(
+                f"Mit {side_prefix} {best_san} hältst du deinen {piece_name} "
+                f"zunächst auf {chess.square_name(played.from_square)}. "
+                f"{side_prefix} {played_move_san} bietet ihn dagegen zum "
+                f"sofortigen Abtausch an; {actual_positional}"
+            )
+
+        # Ein nachweisbarer Nettomaterialvorteil der besten Variante.
+        best_gain = _material_delta_for_pv(
+            before_fen,
+            best_pv,
+            min_plies=4,
+            max_plies=12,
+        )
+        played_line = [played, *(opponent_pv or [])]
+        actual_gain = _material_delta_for_pv(
+            before_fen,
+            played_line,
+            min_plies=4,
+            max_plies=12,
+        )
+        if (
+            best_gain is not None
+            and actual_gain is not None
+            and best_gain - actual_gain >= 100
+        ):
+            difference = best_gain - actual_gain
+            reasons.append(
+                f"Die berechnete beste Folge bringt dir ungefähr "
+                f"{_format_pawns(difference)} Bauern mehr Material als die "
+                "Fortsetzung nach deinem Zug."
+            )
+
+        if not reasons:
+            return None
+
+        return (
+            f"Der bessere Zug {side_prefix} {best_san} ist stärker, weil "
+            + " ".join(reasons)
+        )
+    except (ValueError, TypeError, IndexError):
+        return None
+
 def _build_miss_explanation(
     *,
     before_fen: str,
@@ -769,11 +886,87 @@ def build_move_explanation(
         played_move_san=played_move_san,
         opponent_pv=opponent_pv,
     )
+def build_move_explanation(
+    *,
+    classification: str,
+    before_fen: str,
+    after_fen: str,
+    move_number: int,
+    mover_is_white: bool,
+    played_move_uci: str,
+    played_move_san: str,
+    best_move_san: str | None,
+    opponent_best_move_san: str | None,
+    opponent_pv: list[chess.Move] | None,
+    opponent_pv_san: str | None,
+    before_cp_for_mover: int | None,
+    after_cp_for_mover: int | None,
+    before_mate_for_mover: int | None,
+    after_mate_for_mover: int | None,
+    best_pv: list[chess.Move] | None = None,
+    best_pv_san: str | None = None,
+) -> str | None:
+    """Erstellt eine belegbare Erklärung für Fehler, Patzer und verpasste Chancen."""
+    if classification == "miss":
+        return _build_miss_explanation(
+            before_fen=before_fen,
+            move_number=move_number,
+            mover_is_white=mover_is_white,
+            played_move_uci=played_move_uci,
+            played_move_san=played_move_san,
+            best_move_san=best_move_san,
+            best_pv=best_pv,
+            best_pv_san=best_pv_san,
+            opponent_pv=opponent_pv,
+        )
+
+    positional = _build_positional_explanation(
+        before_fen=before_fen,
+        after_fen=after_fen,
+        move_number=move_number,
+        mover_is_white=mover_is_white,
+        played_move_uci=played_move_uci,
+        played_move_san=played_move_san,
+        opponent_pv=opponent_pv,
+    )
+
+    alternative = (
+        _build_best_alternative_reason(
+            before_fen=before_fen,
+            played_move_uci=played_move_uci,
+            played_move_san=played_move_san,
+            best_move_san=best_move_san,
+            best_pv=best_pv,
+            opponent_pv=opponent_pv,
+            actual_positional=positional,
+            move_number=move_number,
+            mover_is_white=mover_is_white,
+        )
+        if best_move_san and best_move_san != played_move_san
+        else None
+    )
 
     if classification not in {"mistake", "blunder"}:
         if classification == "inaccuracy":
+            if alternative:
+                return alternative + (f" Nach {played_move_san}: {positional}" if positional else "")
             if positional and best_move_san and best_move_san != played_move_san:
                 return f"Stockfish bevorzugt {best_move_san}. {positional}"
+            if best_move_san and best_move_san != played_move_san:
+                if (
+                    before_cp_for_mover is not None
+                    and after_cp_for_mover is not None
+                    and before_cp_for_mover - after_cp_for_mover >= 10
+                ):
+                    loss = before_cp_for_mover - after_cp_for_mover
+                    return (
+                        f"Stockfish bevorzugt {best_move_san}. Nach diesem Zug "
+                        f"steht deine Seite laut Engine rund {_format_pawns(loss)} "
+                        "Bauern schlechter als nach der besten Fortsetzung. "
+                        "Ein einzelnes taktisches Motiv läßt sich aus der "
+                        "berechneten Hauptvariante nicht sicher herauslösen."
+                    )
+                return f"Stockfish bevorzugt {best_move_san}; ein einzelner taktischer oder struktureller Grund ist aus dieser Variante nicht sicher abzuleiten."
             return positional
         if classification in {"book", "best", "excellent", "good", "great", "brilliant"}:
             return positional
@@ -783,6 +976,8 @@ def build_move_explanation(
     # den eigentlichen taktischen Grund nicht verdecken. Eine nachgewiesene
     # Verschlechterung der Bauernstruktur ist dagegen selbst eine Erklärung.
     if positional and "Bauernstruktur" in positional:
+        if alternative:
+            return alternative + f" Nach {played_move_san}: {positional}"
         if best_move_san and best_move_san != played_move_san:
             return f"Stockfish bevorzugt {best_move_san}. {positional}"
         return positional
@@ -791,11 +986,13 @@ def build_move_explanation(
     played = f"{side_prefix} {played_move_san}"
     parts = []
 
-    if best_move_san and best_move_san != played_move_san:
+    if alternative:
+        parts.append(alternative)
+    elif best_move_san and best_move_san != played_move_san:
         parts.append(
-            f"Bessere Möglichkeit wäre {side_prefix} {best_move_san} gewesen. "
-            f"Mit {played} hast du stattdessen eine deutlich schwächere "
-            "Fortsetzung gewählt."
+            f"Stockfish bevorzugt {side_prefix} {best_move_san}. "
+            "Der konkrete strategische Vorteil läßt sich aus der "
+            "berechneten Hauptvariante hier nicht eindeutig isolieren."
         )
     else:
         parts.append(f"Nach {played} verschlechtert sich deine Stellung deutlich.")
