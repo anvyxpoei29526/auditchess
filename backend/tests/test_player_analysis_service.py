@@ -178,8 +178,9 @@ class PuzzleSpacedRepetitionTests(unittest.TestCase):
         self.assertEqual(puzzle_review_interval_days(20), 30)
 
     def test_failed_attempts_reduce_the_success_streak_interval(self):
-        self.assertEqual(puzzle_review_interval_days(5, 3), 1)
-        self.assertEqual(puzzle_review_interval_days(5, 2), 2)
+        self.assertEqual(puzzle_review_interval_days(4, 3), 1)
+        self.assertEqual(puzzle_review_interval_days(5, 3), 2)
+        self.assertEqual(puzzle_review_interval_days(5, 2), 4)
 
     def test_unscheduled_puzzle_is_due_immediately(self):
         self.assertTrue(puzzle_review_is_due(None, attempts=0, now=datetime(2026, 12, 14, tzinfo=timezone.utc)))
