@@ -270,6 +270,56 @@ class MoveExplanationTests(unittest.TestCase):
         self.assertNotIn("berechnete Folge lautet", explanation)
 
 
+    def test_inaccuracy_names_better_move_and_structural_reason(self):
+        before_fen = "2b1k3/5ppp/8/8/8/1B6/8/4K3 b - - 0 1"
+        before = chess.Board(before_fen)
+        played = chess.Move.from_uci("c8e6")
+        self.assertIn(played, before.legal_moves)
+
+        after_played = before.copy(stack=False)
+        after_played.push(played)
+        opponent_reply = chess.Move.from_uci("b3e6")
+        recapture = chess.Move.from_uci("f7e6")
+        self.assertIn(opponent_reply, after_played.legal_moves)
+        exchange_board = after_played.copy(stack=False)
+        exchange_board.push(opponent_reply)
+        self.assertIn(recapture, exchange_board.legal_moves)
+
+        best_reply_board = before.copy(stack=False)
+        best_move = chess.Move.from_uci("g7g5")
+        self.assertIn(best_move, best_reply_board.legal_moves)
+        best_reply_board.push(best_move)
+        best_reply = chess.Move.from_uci("b3c4")
+        self.assertIn(best_reply, best_reply_board.legal_moves)
+
+        explanation = build_move_explanation(
+            classification="inaccuracy",
+            before_fen=before_fen,
+            after_fen=after_played.fen(),
+            move_number=5,
+            mover_is_white=False,
+            played_move_uci=played.uci(),
+            played_move_san="Be6",
+            best_move_san="g5",
+            opponent_best_move_san="Bxe6",
+            opponent_pv=[opponent_reply, recapture],
+            opponent_pv_san="Bxe6 fxe6",
+            before_cp_for_mover=0,
+            after_cp_for_mover=-80,
+            before_mate_for_mover=None,
+            after_mate_for_mover=None,
+            best_pv=[best_move, best_reply],
+            best_pv_san="g5 Bc4",
+        )
+
+        self.assertIsNotNone(explanation)
+        self.assertIn("Stockfish bevorzugt 5... g5", explanation)
+        self.assertIn("hältst du deinen Läufer zunächst auf c8", explanation)
+        self.assertIn("Läuferabtausch Bxe6 fxe6", explanation)
+        self.assertIn("isolierter Bauer auf e6", explanation)
+        self.assertNotIn("Hauptvariante lautet", explanation)
+
+
     def test_ordinary_move_does_not_get_a_blunder_explanation(self):
         explanation = build_move_explanation(
             classification="good",
