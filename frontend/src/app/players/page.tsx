@@ -201,6 +201,8 @@ type PlayerPuzzle = {
   attempts: number;
   failed_attempts: number;
   solved: boolean;
+  review_due: boolean;
+  review_interval_days: number;
 };
 
 type PuzzleAttemptResult = {
@@ -214,6 +216,7 @@ type PuzzleAttemptResult = {
   attempts: number;
   failed_attempts: number;
   solved: boolean;
+  review_interval_days?: number;
 };
 
 type PlayerPuzzleResponse = {
@@ -530,8 +533,8 @@ export default function PlayersPage() {
           remaining: data.remaining ?? loadedPuzzles.filter((item) => !item.solved).length,
         });
 
-        const firstUnsolved = loadedPuzzles.findIndex((item) => !item.solved);
-        const initialIndex = firstUnsolved >= 0 ? firstUnsolved : loadedPuzzles.length;
+        const firstDue = loadedPuzzles.findIndex((item) => !item.solved || item.review_due);
+        const initialIndex = firstDue >= 0 ? firstDue : loadedPuzzles.length;
         setPuzzleIndex(initialIndex);
         setPuzzleFen(loadedPuzzles[initialIndex]?.fen ?? "");
       } catch (err) {
@@ -592,6 +595,8 @@ export default function PlayersPage() {
               attempts: result.attempts,
               failed_attempts: result.failed_attempts,
               solved: result.solved,
+              review_due: !result.correct,
+              review_interval_days: result.review_interval_days ?? item.review_interval_days,
             }
           : item
       ));
@@ -604,8 +609,17 @@ export default function PlayersPage() {
         setLastEngineMove(null);
         setPuzzleStats((stats) => ({
           ...stats,
-          solved: Math.min(stats.total, stats.solved + (currentPuzzle.solved ? 0 : 1)),
-          remaining: Math.max(0, stats.remaining - (currentPuzzle.solved ? 0 : 1)),
+          solved: Math.max(
+            0,
+            Math.min(
+              stats.total,
+              stats.solved + (Number(result.solved) - Number(currentPuzzle.solved))
+            )
+          ),
+          remaining: Math.max(
+            0,
+            stats.remaining - (currentPuzzle.solved ? (currentPuzzle.review_due ? 1 : 0) : 1)
+          ),
         }));
       }
     } catch (err) {
@@ -1820,9 +1834,17 @@ export default function PlayersPage() {
                         <span className="ml-2 text-xs text-slate-500">
                           {phaseLabel(currentPuzzle.phase)}
                         </span>
+                        {currentPuzzle.review_due && currentPuzzle.solved && (
+                          <span className="ml-2 rounded-full border border-amber-900/70 bg-amber-950/30 px-2 py-1 text-[10px] font-semibold text-amber-300">
+                            Wiederholung fällig
+                          </span>
+                        )}
                       </div>
                       <span className="text-xs text-slate-500">
                         Aufgabe {puzzleIndex + 1} von {puzzles.length}
+                        {currentPuzzle.solved && !currentPuzzle.review_due
+                          ? ` · Nächste Wiederholung in ${currentPuzzle.review_interval_days} Tagen`
+                          : ""}
                       </span>
                     </div>
                     <div className="overflow-hidden rounded-2xl border border-slate-700 bg-slate-950 p-2">
