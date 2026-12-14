@@ -2466,6 +2466,7 @@ def get_player_intelligence(
 def get_player_puzzles(
     name: str,
     limit: int = 30,
+    phase: str | None = None,
     db: Session = Depends(get_db),
 ):
     """
@@ -2481,6 +2482,12 @@ def get_player_puzzles(
 
     player_key = player_name.casefold()
     limit = max(1, min(limit, 100))
+    phase_filter = (phase or "").strip().lower() or None
+    if phase_filter not in {None, "opening", "middlegame", "endgame"}:
+        raise HTTPException(
+            status_code=400,
+            detail="Die Spielphase muß opening, middlegame oder endgame sein.",
+        )
     from app.services.player_analysis_service import classify_game_phase
 
     error_types = ("blunder", "missed_mate", "miss", "mistake", "inaccuracy")
@@ -2532,7 +2539,11 @@ def get_player_puzzles(
         ):
             continue
 
-        player_candidates.append((move, game, board, priority[move.classification]))
+        move_phase = classify_game_phase(move.fen_before)
+        if phase_filter and move_phase != phase_filter:
+            continue
+
+        player_candidates.append((move, game, board, priority[move.classification], move_phase))
         move_ids.append(move.id)
 
     progress_rows = []
@@ -2562,7 +2573,7 @@ def get_player_puzzles(
     total_count = len(player_candidates)
     puzzles = []
 
-    for move, game, board, _priority in player_candidates[:limit]:
+    for move, game, board, _priority, move_phase in player_candidates[:limit]:
         progress = progress_by_move.get(move.id)
         opponent = game.black if move.color == "white" else game.white
         puzzles.append({
@@ -2574,7 +2585,7 @@ def get_player_puzzles(
             "color": move.color,
             "played_move_san": move.san,
             "classification": move.classification,
-            "phase": classify_game_phase(move.fen_before),
+            "phase": move_phase,
             "date": game.game_date,
             "opponent": opponent,
             "attempts": progress.attempts if progress else 0,
