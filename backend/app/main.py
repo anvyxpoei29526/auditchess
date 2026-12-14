@@ -2257,14 +2257,17 @@ def get_game(
 
             opponent_pv = []
             if move.opponent_pv_san:
-                pv_board = chess.Board(move.fen_after)
-                for token in move.opponent_pv_san.split():
-                    try:
-                        pv_move = pv_board.parse_san(token)
-                    except (ValueError, TypeError):
-                        break
-                    opponent_pv.append(pv_move)
-                    pv_board.push(pv_move)
+                try:
+                    pv_board = chess.Board(move.fen_after)
+                    for token in move.opponent_pv_san.split():
+                        try:
+                            pv_move = pv_board.parse_san(token)
+                        except (ValueError, TypeError):
+                            break
+                        opponent_pv.append(pv_move)
+                        pv_board.push(pv_move)
+                except (ValueError, TypeError):
+                    opponent_pv = []
 
             rebuilt_explanation = build_move_explanation(
                 classification=move.classification,
