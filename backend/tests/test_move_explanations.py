@@ -194,6 +194,80 @@ class MoveExplanationTests(unittest.TestCase):
         self.assertIn("Kontrolle über das Zentrum", explanation)
 
 
+    def test_pawn_advance_explains_that_it_drives_back_a_knight(self):
+        before_fen = "4k3/8/8/3p4/8/2N5/8/4K3 b - - 0 1"
+        before = chess.Board(before_fen)
+        played = chess.Move.from_uci("d5d4")
+        self.assertIn(played, before.legal_moves)
+
+        after = before.copy(stack=False)
+        after.push(played)
+        reply = chess.Move.from_uci("c3e2")
+        self.assertIn(reply, after.legal_moves)
+
+        explanation = build_move_explanation(
+            classification="best",
+            before_fen=before_fen,
+            after_fen=after.fen(),
+            move_number=2,
+            mover_is_white=False,
+            played_move_uci=played.uci(),
+            played_move_san="d4",
+            best_move_san="d4",
+            opponent_best_move_san="Ne2",
+            opponent_pv=[reply],
+            opponent_pv_san="Ne2",
+            before_cp_for_mover=0,
+            after_cp_for_mover=0,
+            before_mate_for_mover=None,
+            after_mate_for_mover=None,
+        )
+
+        self.assertIsNotNone(explanation)
+        self.assertIn("Bauer auf d4", explanation)
+        self.assertIn("Springer auf c3", explanation)
+        self.assertIn("zieht ihn nach e2 zurück", explanation)
+        self.assertNotIn("Hauptvariante", explanation)
+
+    def test_exchange_explains_new_isolated_pawn_after_recapture(self):
+        before_fen = "2b1k3/5ppp/8/8/8/1B6/8/4K3 b - - 0 1"
+        before = chess.Board(before_fen)
+        played = chess.Move.from_uci("c8e6")
+        self.assertIn(played, before.legal_moves)
+
+        after = before.copy(stack=False)
+        after.push(played)
+        opponent_reply = chess.Move.from_uci("b3e6")
+        recapture = chess.Move.from_uci("f7e6")
+        self.assertIn(opponent_reply, after.legal_moves)
+        after.push(opponent_reply)
+        self.assertIn(recapture, after.legal_moves)
+
+        explanation = build_move_explanation(
+            classification="inaccuracy",
+            before_fen=before_fen,
+            after_fen=before.copy(stack=False).fen(),
+            move_number=5,
+            mover_is_white=False,
+            played_move_uci=played.uci(),
+            played_move_san="Be6",
+            best_move_san="g5",
+            opponent_best_move_san="Bxe6",
+            opponent_pv=[opponent_reply, recapture],
+            opponent_pv_san="Bxe6 fxe6",
+            before_cp_for_mover=0,
+            after_cp_for_mover=-80,
+            before_mate_for_mover=None,
+            after_mate_for_mover=None,
+        )
+
+        self.assertIsNotNone(explanation)
+        self.assertIn("Stockfish bevorzugt g5", explanation)
+        self.assertIn("Bxe6 fxe6", explanation)
+        self.assertIn("isolierten Bauern auf e6", explanation)
+        self.assertNotIn("berechnete Folge lautet", explanation)
+
+
     def test_ordinary_move_does_not_get_a_blunder_explanation(self):
         explanation = build_move_explanation(
             classification="good",
