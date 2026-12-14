@@ -14,7 +14,7 @@ CLASSIFICATION_ACCURACY_WEIGHTS: dict[str, float] = {
     "good": 85.0,
     "inaccuracy": 65.0,
     "mistake": 40.0,
-    "miss": 40.0,
+    "miss": 45.0,
     "missed_mate": 20.0,
     "blunder": 0.0,
 }
