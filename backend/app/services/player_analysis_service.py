@@ -271,7 +271,7 @@ def _build_opening_repertoire_details(
     game_sides: dict[int, list[str]],
 ) -> tuple[list[dict], dict]:
     """Ordnet Partien der ECO-Referenz zu und zeigt nur wiederholte Repertoireeinträge."""
-    grouped: dict[tuple[str, str, str], dict] = {}
+    grouped: dict[tuple[str, str], dict] = {}
     games_total = 0
     games_from_reference = 0
     games_from_pgn = 0
@@ -300,12 +300,17 @@ def _build_opening_repertoire_details(
             games_without_name += 1
             continue
 
+        # Varianten derselben Eröffnungsfamilie werden zusammengefaßt:
+        # "Sizilianisch: Najdorf" und "Sizilianisch: Alapin" sind kein
+        # getrenntes Hauptrepertoire, sondern Varianten derselben Familie.
+        opening_family = opening.split(":", 1)[0].strip() or opening
         for side in sides:
-            key = (eco or "", opening.casefold(), side)
+            key = (opening_family.casefold(), side)
             entry = grouped.setdefault(key, {
-                "eco": eco,
-                "opening": opening,
+                "opening": opening_family,
                 "color": side,
+                "eco_codes": set(),
+                "variant_names": set(),
                 "games": 0,
                 "wins": 0,
                 "draws": 0,
@@ -315,6 +320,9 @@ def _build_opening_repertoire_details(
                 "error_moves": 0,
                 "quality_moves": 0,
             })
+            if eco:
+                entry["eco_codes"].add(eco)
+            entry["variant_names"].add(opening)
             entry["games"] += 1
 
             if game.result == "1/2-1/2":
@@ -344,8 +352,11 @@ def _build_opening_repertoire_details(
     for entry in grouped.values():
         rated_games = entry["wins"] + entry["draws"] + entry["losses"]
         quality_moves = entry["quality_moves"]
+        eco_codes = sorted(entry["eco_codes"])
         report.append({
-            "eco": entry["eco"],
+            "eco": eco_codes[0] if len(eco_codes) == 1 else None,
+            "eco_codes": eco_codes,
+            "variants": len(entry["variant_names"]),
             "opening": entry["opening"],
             "color": entry["color"],
             "games": entry["games"],
