@@ -265,7 +265,7 @@ class MoveExplanationTests(unittest.TestCase):
         self.assertIsNotNone(explanation)
         self.assertIn("Stockfish bevorzugt g5", explanation)
         self.assertIn("Bxe6 fxe6", explanation)
-        self.assertIn("isolierten Bauern auf e6", explanation)
+        self.assertIn("isolierter Bauer auf e6", explanation)
         self.assertNotIn("berechnete Folge lautet", explanation)
 
 
