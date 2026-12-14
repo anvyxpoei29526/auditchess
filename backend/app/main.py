@@ -1432,18 +1432,11 @@ def game_accuracy_fields(
     db: Session,
     game_ids: list[int],
 ) -> dict[int, dict[str, float | None]]:
-    """Berechnet die AuditChess-Accuracy für Weiß und Schwarz getrennt."""
+    """Berechnet die klassengewichtete Accuracy für Weiß und Schwarz getrennt."""
     if not game_ids:
         return {}
 
-    successful_categories = {
-        "brilliant",
-        "great",
-        "best",
-        "excellent",
-        "good",
-    }
-    excluded_categories = {"book", "unclassified"}
+    from app.services.move_accuracy import weighted_accuracy
 
     rows = (
         db.query(
@@ -1455,33 +1448,22 @@ def game_accuracy_fields(
         .all()
     )
 
-    totals: dict[tuple[int, str], int] = {}
-    accurate: dict[tuple[int, str], int] = {}
-
+    classifications: dict[tuple[int, str], list[str]] = {}
     for game_id, color, classification in rows:
         side = (color or "").strip().casefold()
         category = (classification or "unclassified").strip().casefold()
-
-        if side not in {"white", "black"} or category in excluded_categories:
+        if side not in {"white", "black"}:
             continue
-
-        key = (game_id, side)
-        totals[key] = totals.get(key, 0) + 1
-
-        if category in successful_categories:
-            accurate[key] = accurate.get(key, 0) + 1
+        classifications.setdefault((game_id, side), []).append(category)
 
     result: dict[int, dict[str, float | None]] = {}
     for game_id in game_ids:
-        values: dict[str, float | None] = {}
-        for side in ("white", "black"):
-            key = (game_id, side)
-            total = totals.get(key, 0)
-            values[f"{side}_accuracy"] = (
-                round(accurate.get(key, 0) / total * 100, 1)
-                if total else None
+        result[game_id] = {
+            f"{side}_accuracy": weighted_accuracy(
+                classifications.get((game_id, side), [])
             )
-        result[game_id] = values
+            for side in ("white", "black")
+        }
 
     return result
 
