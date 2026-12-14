@@ -1553,6 +1553,9 @@ export default function Home() {
     addBoardArrow(replyFrom, replyTo, "reply");
 
     for (const finding of selectedMove.tactical_findings ?? []) {
+      // Widerlegte oder durch eine Mattfolge überlagerte Kandidaten
+      // dürfen keine vermeintlich sichere Angriffsgeometrie einzeichnen.
+      if (["refuted", "superseded"].includes(finding.confidence)) continue;
       if (!isBoardSquare(finding.attacker_square)) continue;
       for (const target of finding.target_squares ?? []) {
         addBoardArrow(finding.attacker_square, target, "attack");
