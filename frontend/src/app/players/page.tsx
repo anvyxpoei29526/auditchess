@@ -1605,7 +1605,7 @@ export default function PlayersPage() {
               </div>
             </section>
 
-            <section className="grid gap-6 xl:grid-cols-2">
+            <section className="grid items-start gap-4 xl:grid-cols-2">
               <div className="rounded-2xl border border-slate-800 bg-[#111b2b] p-6">
                 <h3 className="text-lg font-semibold">
                   Zugqualität
