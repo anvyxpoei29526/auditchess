@@ -607,21 +607,23 @@ export default function PlayersPage() {
         setPuzzleAwaitingEngine(false);
         setPuzzleContinuationDone(false);
         setLastEngineMove(null);
-        setPuzzleStats((stats) => ({
-          ...stats,
-          solved: Math.max(
-            0,
-            Math.min(
-              stats.total,
-              stats.solved + (Number(result.solved) - Number(currentPuzzle.solved))
-            )
-          ),
-          remaining: Math.max(
-            0,
-            stats.remaining - (currentPuzzle.solved ? (currentPuzzle.review_due ? 1 : 0) : 1)
-          ),
-        }));
       }
+      setPuzzleStats((stats) => ({
+        ...stats,
+        solved: Math.max(
+          0,
+          Math.min(
+            stats.total,
+            stats.solved + (Number(result.solved) - Number(currentPuzzle.solved))
+          )
+        ),
+        remaining: result.correct
+          ? Math.max(
+              0,
+              stats.remaining - (currentPuzzle.solved ? (currentPuzzle.review_due ? 1 : 0) : 1)
+            )
+          : stats.remaining,
+      }));
     } catch (err) {
       setPuzzleError(
         err instanceof Error ? err.message : "Dein Zug konnte nicht geprüft werden."
