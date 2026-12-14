@@ -290,6 +290,7 @@ def _build_exchange_structure_explanation(
         capture, recapture = line[0], line[1]
         if capture not in board.legal_moves or not board.is_capture(capture):
             return None
+        capturing_piece = board.piece_at(capture.from_square)
         captured_square = _capture_square(board, capture)
         captured_piece = board.piece_at(captured_square)
         if captured_piece is None or captured_piece.color != mover:
@@ -302,9 +303,13 @@ def _build_exchange_structure_explanation(
             or recapture.to_square != capture.to_square
         ):
             return None
-        if board.piece_at(recapture.to_square) is None:
+        recapturing_piece = board.piece_at(recapture.from_square)
+        if (
+            recapturing_piece is None
+            or recapturing_piece.color != mover
+            or board.piece_at(recapture.to_square) is None
+        ):
             return None
-        board.push(recapture)
 
         initial = _pawn_structure_profile(before, mover)
         final = _pawn_structure_profile(board, mover)
@@ -333,11 +338,29 @@ def _build_exchange_structure_explanation(
         if more_islands and not new_isolated:
             consequences.append("einen stärker zersplitterten Bauernverband")
 
+        if (
+            capturing_piece is not None
+            and capturing_piece.piece_type == captured_piece.piece_type
+            and captured_piece.piece_type in {chess.BISHOP, chess.KNIGHT, chess.ROOK, chess.QUEEN}
+        ):
+            exchange_name = f"{PIECE_NAMES[captured_piece.piece_type]}abtausch"
+        else:
+            exchange_name = "Figurentausch"
+
+        recapture_detail = ""
+        if recapturing_piece.piece_type == chess.PAWN:
+            pawn_file = chess.FILE_NAMES[chess.square_file(recapture.from_square)]
+            target_square = chess.square_name(recapture.to_square)
+            recapture_detail = (
+                f"Du mußt dafür mit dem {pawn_file}-Bauern auf {target_square} "
+                "zurücknehmen."
+            )
+
         return (
-            f"Der Figurentausch {capture_san} {recapture_san} schadet dir auch "
-            f"positionell: Danach hast du {' und '.join(consequences)}. "
-            "Diese Bauern sind schwerer zu decken und können im Endspiel "
-            "zu langfristigen Schwächen werden."
+            f"Der {exchange_name} {capture_san} {recapture_san} schadet dir auch "
+            f"positionell: {' '.join(consequences)} bleiben zurück. "
+            f"{recapture_detail} Diese Bauern sind schwerer zu decken und "
+            "können im Endspiel zu langfristigen Schwächen werden."
         )
     except (ValueError, TypeError, IndexError):
         return None
