@@ -33,7 +33,7 @@ class WeightedMoveAccuracyTests(unittest.TestCase):
             "forced_loss",
             None,
         ])
-        self.assertEqual(result, 72.0)
+        self.assertEqual(result, 63.6)
 
     def test_count_based_accuracy_matches_list_based_accuracy(self):
         counts = {
@@ -59,7 +59,11 @@ class WeightedMoveAccuracyTests(unittest.TestCase):
         )
 
     def test_miss_categories_have_separate_weights(self):
-        self.assertEqual(weighted_accuracy(["miss", "mistake", "missed_mate"]), 35.0)
+        self.assertEqual(weighted_accuracy(["miss", "mistake", "missed_mate"]), 13.3)
+        self.assertEqual(CLASSIFICATION_ACCURACY_WEIGHTS["inaccuracy"], 45.0)
+        self.assertEqual(CLASSIFICATION_ACCURACY_WEIGHTS["mistake"], 20.0)
+        self.assertEqual(CLASSIFICATION_ACCURACY_WEIGHTS["miss"], 15.0)
+        self.assertEqual(CLASSIFICATION_ACCURACY_WEIGHTS["missed_mate"], 5.0)
 
 
     def test_accuracy_is_none_without_a_scorable_move(self):
