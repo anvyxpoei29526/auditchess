@@ -114,6 +114,7 @@ type Move = {
   nodes: number | null;
   pv_san: string | null;
   opponent_best_move_san: string | null;
+  opponent_best_move_uci: string | null;
   opponent_pv_san: string | null;
   tactical_findings: TacticalFinding[];
 };
@@ -167,6 +168,28 @@ function formatEvaluation(
 
   const pawns = cp / 100;
   return `${pawns > 0 ? "+" : ""}${pawns.toFixed(2)}`;
+}
+
+type BoardAnnotationArrow = {
+  from: Square;
+  to: Square;
+  kind: "reply" | "attack";
+  key: string;
+};
+
+function isBoardSquare(value: string | null | undefined): value is Square {
+  return typeof value === "string" && /^[a-h][1-8]$/.test(value);
+}
+
+function boardSquareCenter(
+  square: Square,
+  orientation: "white" | "black"
+): { x: number; y: number } {
+  const file = square.charCodeAt(0) - 97;
+  const rank = Number(square[1]) - 1;
+  return orientation === "white"
+    ? { x: file + 0.5, y: 7 - rank + 0.5 }
+    : { x: 7 - file + 0.5, y: rank + 0.5 };
 }
 
 function statusLabel(status: string) {
@@ -1497,6 +1520,46 @@ export default function Home() {
       ? (analysisLastMoveTo ? analysisLastMoveClassification : null)
       : (selectedMove?.classification ?? null);
 
+  const boardAnnotationArrows: BoardAnnotationArrow[] = [];
+  if (
+    analysisFen === null
+    && selectedMove
+    && ["inaccuracy", "mistake", "blunder", "miss", "missed_mate"].includes(selectedMove.classification)
+  ) {
+    let replyFrom = selectedMove.opponent_best_move_uci?.slice(0, 2) ?? null;
+    let replyTo = selectedMove.opponent_best_move_uci?.slice(2, 4) ?? null;
+
+    if ((!isBoardSquare(replyFrom) || !isBoardSquare(replyTo)) && selectedMove.opponent_best_move_san) {
+      try {
+        const replyBoard = new Chess(selectedMove.fen_after);
+        const parsedReply = replyBoard.move(selectedMove.opponent_best_move_san);
+        replyFrom = parsedReply?.from ?? null;
+        replyTo = parsedReply?.to ?? null;
+      } catch {
+        replyFrom = null;
+        replyTo = null;
+      }
+    }
+
+    const seenArrows = new Set<string>();
+    const addBoardArrow = (from: string | null | undefined, to: string | null | undefined, kind: "reply" | "attack") => {
+      if (!isBoardSquare(from) || !isBoardSquare(to) || from === to) return;
+      const key = [from, to, kind].join("-");
+      if (seenArrows.has(key)) return;
+      seenArrows.add(key);
+      boardAnnotationArrows.push({ from, to, kind, key });
+    };
+
+    addBoardArrow(replyFrom, replyTo, "reply");
+
+    for (const finding of selectedMove.tactical_findings ?? []) {
+      if (!isBoardSquare(finding.attacker_square)) continue;
+      for (const target of finding.target_squares ?? []) {
+        addBoardArrow(finding.attacker_square, target, "attack");
+      }
+    }
+  }
+
   const executeAnalysisMove = (
     sourceSquare: string,
     targetSquare: string,
@@ -2505,6 +2568,7 @@ export default function Home() {
                         </div>
 
                         <div className="min-w-0 w-full max-w-[560px] flex-1">
+                          <div className="relative">
                           <Chessboard
                             options={{
                               position: boardFen,
@@ -2548,6 +2612,88 @@ export default function Home() {
                               ),
                             }}
                           />
+                          {boardAnnotationArrows.length > 0 && (
+                            <svg
+                              viewBox="0 0 8 8"
+                              preserveAspectRatio="none"
+                              className="pointer-events-none absolute inset-0 z-30 h-full w-full"
+                              role="img"
+                              aria-label="Rote Pfeile zeigen die beste gegnerische Antwort und erkannte Angriffe."
+                            >
+                              <defs>
+                                <marker
+                                  id="audit-chess-arrowhead"
+                                  markerWidth="0.34"
+                                  markerHeight="0.34"
+                                  refX="0.29"
+                                  refY="0.17"
+                                  orient="auto"
+                                  markerUnits="userSpaceOnUse"
+                                >
+                                  <path d="M 0 0 L 0.34 0.17 L 0 0.34 z" fill="#ef4444" />
+                                </marker>
+                              </defs>
+                              {boardAnnotationArrows.map((arrow) => {
+                                const from = boardSquareCenter(arrow.from, userColor);
+                                const to = boardSquareCenter(arrow.to, userColor);
+                                return (
+                                  <g key={arrow.key}>
+                                    <line
+                                      x1={from.x}
+                                      y1={from.y}
+                                      x2={to.x}
+                                      y2={to.y}
+                                      stroke="#ef4444"
+                                      strokeWidth={arrow.kind === "reply" ? 0.12 : 0.075}
+                                      strokeLinecap="round"
+                                      strokeDasharray={arrow.kind === "reply" ? undefined : "0.18 0.12"}
+                                      opacity={arrow.kind === "reply" ? 0.98 : 0.82}
+                                      markerEnd="url(#audit-chess-arrowhead)"
+                                    />
+                                    <circle
+                                      cx={to.x}
+                                      cy={to.y}
+                                      r={arrow.kind === "reply" ? 0.2 : 0.17}
+                                      fill="#7f1d1d"
+                                      fillOpacity="0.35"
+                                      stroke="#f87171"
+                                      strokeWidth="0.07"
+                                    />
+                                    <circle
+                                      cx={to.x}
+                                      cy={to.y}
+                                      r="0.055"
+                                      fill="#fecaca"
+                                    />
+                                    <line
+                                      x1={to.x - 0.28}
+                                      y1={to.y}
+                                      x2={to.x + 0.28}
+                                      y2={to.y}
+                                      stroke="#f87171"
+                                      strokeWidth="0.045"
+                                      strokeLinecap="round"
+                                    />
+                                    <line
+                                      x1={to.x}
+                                      y1={to.y - 0.28}
+                                      x2={to.x}
+                                      y2={to.y + 0.28}
+                                      stroke="#f87171"
+                                      strokeWidth="0.045"
+                                      strokeLinecap="round"
+                                    />
+                                  </g>
+                                );
+                              })}
+                            </svg>
+                          )}
+                          </div>
+                          {boardAnnotationArrows.length > 0 && (
+                            <p className="mt-2 text-[10px] leading-4 text-red-300/90">
+                              Roter Pfeil: beste gegnerische Antwort. Gestrichelte Pfeile und Zielkreuze: dadurch entstehende Gabeln, Spieße oder weitere Angriffe.
+                            </p>
+                          )}
                           {pendingPromotion && (
                             <div className="mt-3 rounded-xl border border-emerald-800/70 bg-emerald-950/30 p-3">
                               <p className="text-sm font-semibold text-emerald-200">
