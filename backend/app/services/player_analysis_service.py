@@ -5,6 +5,11 @@ import chess
 from sqlalchemy.orm import Session
 
 from app.models import Game, MoveAnalysis, TacticalFinding
+from app.services.move_accuracy import (
+    CLASSIFICATION_ACCURACY_WEIGHTS,
+    weighted_accuracy,
+    weighted_accuracy_from_counts,
+)
 
 
 CLASSIFICATIONS = [
@@ -472,6 +477,9 @@ def build_player_intelligence(
                 round(phase_positive / len(phase_quality) * 100, 1)
                 if phase_quality else None
             ),
+            "accuracy_percent": weighted_accuracy(
+                move.classification for move in phase_quality
+            ),
             "average_centipawn_loss_pawns": (
                 round(sum(phase_cp_samples) / len(phase_cp_samples) / 100, 2)
                 if phase_cp_samples else None
@@ -501,9 +509,16 @@ def build_player_intelligence(
         if category != "unclassified"
     )
     quality_moves = max(
-        0, classified_moves - classification_counts.get('book', 0)
+        0,
+        classified_moves
+        - classification_counts.get("book", 0)
     )
 
+    accuracy_scored_moves = sum(
+        classification_counts.get(category, 0)
+        for category in CLASSIFICATION_ACCURACY_WEIGHTS
+    )
+    accuracy_percent = weighted_accuracy_from_counts(classification_counts)
 
     error_moves = sum(
         classification_counts.get(category, 0)
@@ -666,9 +681,11 @@ def build_player_intelligence(
             if category != "unclassified"
         )
         game_quality_moves = max(
-            0, game_classified - counts.get('book', 0)
+            0, game_classified - counts.get("book", 0)
         )
-
+        game_accuracy = weighted_accuracy(
+            move.classification for move in game_player_moves
+        )
 
         game_errors = sum(
             counts.get(category, 0)
@@ -704,6 +721,7 @@ def build_player_intelligence(
             "quality_moves": game_quality_moves,
             "error_moves": game_errors,
             "error_rate_percent": game_error_rate,
+            "accuracy_percent": game_accuracy,
             "best_moves": counts.get("best", 0),
             "good_moves": counts.get("good", 0),
             "inaccuracies": counts.get("inaccuracy", 0),
@@ -727,6 +745,14 @@ def build_player_intelligence(
         trend_game["rolling_error_rate_percent"] = (
             round(window_errors / window_quality_moves * 100, 1)
             if window_quality_moves else None
+        )
+        window_moves = [
+            move
+            for window_game in window
+            for move in moves_by_game.get(window_game["game_id"], [])
+        ]
+        trend_game["rolling_accuracy_percent"] = weighted_accuracy(
+            move.classification for move in window_moves
         )
 
     # Die wichtigsten eigenen Fehler als konkrete Lernbeispiele.
@@ -817,6 +843,8 @@ def build_player_intelligence(
             "error_moves": error_moves,
             "error_rate_percent": error_rate,
             "best_or_good_rate_percent": best_or_good_rate,
+            "accuracy_percent": accuracy_percent,
+            "accuracy_scored_moves": accuracy_scored_moves,
             "forced_loss_positions": classification_counts.get(
                 "forced_loss", 0
             ),
@@ -841,7 +869,8 @@ def build_player_intelligence(
             "Die Fehlerquote zählt Ungenauigkeiten, Fehler, Patzer, Misses und verpasste Mattmöglichkeiten.",
             "Buchzüge werden separat ausgewiesen und nicht in die Fehlerquote eingerechnet.",
             "Brilliant und Great sind AuditChess-eigene Engine-Heuristiken.",
-            "Forced-loss-Züge werden nicht als neu verursachte Fehler gezählt, da die Stellung bereits zuvor verloren war.",
+            "Forced-loss-Züge werden weder als neu verursachte Fehler noch für die Accuracy gezählt, da die Stellung bereits zuvor verloren war.",
+            "Die Accuracy ist ein gewichteter Mittelwert der Zugklassen: Brilliant 100, Great 98, Best 96, Excellent 92, Good 85, Inaccuracy 65, Mistake und Miss 40, Missed Mate 20, Blunder 0. Buchzüge und nicht klassifizierte Züge bleiben außen vor.",
             "Der durchschnittliche Centipawn-Verlust berücksichtigt nur Züge mit zwei verfügbaren Centipawn-Bewertungen.",
             "Taktische Hinweise untersuchen die beste Engine-Antwort nach einem Spielerzug. Kandidaten sind kein Beweis für einen Materialgewinn.",
             "Die Spielphasen werden aus Zugnummer und Figurenmaterial heuristisch bestimmt: Eröffnung bis Zug 12, Endspiel bei stark reduziertem Material, dazwischen Mittelspiel.",
