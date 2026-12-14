@@ -630,7 +630,7 @@ def _build_best_alternative_reason(
             return None
 
         return (
-            f"Der bessere Zug {side_prefix} {best_san} ist stärker, weil "
+            f"Stockfish bevorzugt {side_prefix} {best_san}. "
             + " ".join(reasons)
         )
     except (ValueError, TypeError, IndexError):
