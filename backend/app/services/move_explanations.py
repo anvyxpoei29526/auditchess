@@ -771,15 +771,18 @@ def build_move_explanation(
     )
 
     if classification not in {"mistake", "blunder"}:
-        if classification == "inaccuracy" and positional:
-            if best_move_san and best_move_san != played_move_san:
+        if classification == "inaccuracy":
+            if positional and best_move_san and best_move_san != played_move_san:
                 return f"Stockfish bevorzugt {best_move_san}. {positional}"
             return positional
         if classification in {"book", "best", "excellent", "good", "great", "brilliant"}:
             return positional
-        return positional
+        return None
 
-    if positional:
+    # Bei schweren Fehlern darf eine zufällig angegriffene gegnerische Figur
+    # den eigentlichen taktischen Grund nicht verdecken. Eine nachgewiesene
+    # Verschlechterung der Bauernstruktur ist dagegen selbst eine Erklärung.
+    if positional and "Bauernstruktur" in positional:
         if best_move_san and best_move_san != played_move_san:
             return f"Stockfish bevorzugt {best_move_san}. {positional}"
         return positional
