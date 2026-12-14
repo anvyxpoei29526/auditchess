@@ -1545,13 +1545,11 @@ export default function Home() {
         allowedMotifs.has(finding.motif)
         && !["refuted", "superseded"].includes(finding.confidence)
     );
-    // Pro Stellung nur ein Motiv zeigen; Gabel hat Vorrang, danach Spieß,
-    // zuletzt die absolute Fesselung.
-    const visibleFinding = (
-      ["fork_candidate", "skewer_candidate", "absolute_pin"] as const
-    ).map((motif) => availableFindings.find((finding) => finding.motif === motif))
-      .find((finding) => finding !== undefined);
-    const visibleFindings = visibleFinding ? [visibleFinding] : [];
+    const motifPriority = [
+      "fork_candidate",
+      "skewer_candidate",
+      "absolute_pin",
+    ] as const;
     const poorMove = [
       "inaccuracy", "mistake", "blunder", "miss", "missed_mate",
     ].includes(selectedMove.classification);
@@ -1600,54 +1598,65 @@ export default function Home() {
 
     // Bei Fehlern immer den Antwortzug zeigen. Bei Motiven ebenfalls,
     // damit der Betrachter zuerst den auslösenden Zug sieht.
-    if (poorMove || visibleFindings.length > 0) {
+    if (poorMove || availableFindings.length > 0) {
       addBoardArrow(replyFrom, replyTo, "reply");
     }
 
     if (replyBoard && replyColor) {
-      for (const finding of visibleFindings) {
-        if (!isBoardSquare(finding.attacker_square)) continue;
+      let attackArrowsAdded = false;
 
-        const attacker = replyBoard.get(finding.attacker_square);
-        if (!attacker || attacker.color !== replyColor) continue;
+      // Pro Stellung nur das erste tatsächlich erkennbare Motiv zeichnen:
+      // Gabel hat Vorrang, danach Spieß, zuletzt absolute Fesselung.
+      for (const motif of motifPriority) {
+        const motifFindings = availableFindings.filter(
+          (finding) => finding.motif === motif
+        );
 
-        // Nur tatsächlich besetzte gegnerische Felder, die von der
-        // Angriffsfigur in der Antwortstellung angegriffen werden.
-        const attackedTargets = [...new Set(finding.target_squares ?? [])]
-          .filter(isBoardSquare)
-          .filter((target) => {
-            const targetPiece = replyBoard?.get(target);
-            return Boolean(
-              targetPiece
-              && targetPiece.color !== replyColor
-              && replyBoard?.isAttacked(target, replyColor)
-              // Keine Pfeile auf gedeckte Figuren: eine bloße Deckung
-              // oder ein Angriff auf ein leeres Feld ist kein Motivpfeil.
-              && !replyBoard?.isAttacked(target, targetPiece.color)
-            );
-          });
+        for (const finding of motifFindings) {
+          if (!isBoardSquare(finding.attacker_square)) continue;
 
-        if (finding.motif === "fork_candidate") {
-          // Eine Gabel wird nur gezeichnet, wenn wenigstens zwei
-          // gegnerische Figuren tatsächlich angegriffen werden.
-          if (attackedTargets.length < 2) continue;
-          for (const target of attackedTargets) {
-            addBoardArrow(finding.attacker_square, target, "attack");
-          }
-        } else if (finding.motif === "skewer_candidate") {
-          // Beim Spieß ist zunächst nur die vordere Figur wirklich
-          // angegriffen; die dahinterstehende Figur bleibt lediglich bedroht.
-          const frontTarget = attackedTargets[0];
-          if (frontTarget) {
+          const attacker = replyBoard.get(finding.attacker_square);
+          if (!attacker || attacker.color !== replyColor) continue;
+
+          // Nur besetzte gegnerische Felder, die nach der Antwort
+          // tatsächlich angegriffen und nicht durch die eigene Seite gedeckt sind.
+          const attackedTargets = [...new Set(finding.target_squares ?? [])]
+            .filter(isBoardSquare)
+            .filter((target) => {
+              const targetPiece = replyBoard.get(target);
+              return Boolean(
+                targetPiece
+                && targetPiece.color !== replyColor
+                && replyBoard.isAttacked(target, replyColor)
+                && !replyBoard.isAttacked(target, targetPiece.color)
+              );
+            });
+
+          if (motif === "fork_candidate") {
+            // Eine Gabel erhält zwei Pfeile, aber nur bei zwei
+            // wirklich angegriffenen und ungedeckten gegnerischen Figuren.
+            if (attackedTargets.length < 2) continue;
+            for (const target of attackedTargets) {
+              addBoardArrow(finding.attacker_square, target, "attack");
+            }
+            attackArrowsAdded = true;
+          } else if (motif === "skewer_candidate") {
+            // Beim Spieß ist nur die vordere Figur unmittelbar angegriffen.
+            const frontTarget = attackedTargets[0];
+            if (!frontTarget) continue;
             addBoardArrow(finding.attacker_square, frontTarget, "attack");
-          }
-        } else if (finding.motif === "absolute_pin") {
-          // Eine Fesselung erhält genau einen Pfeil zur gefesselten Figur.
-          const pinnedTarget = attackedTargets[0];
-          if (pinnedTarget) {
+            attackArrowsAdded = true;
+          } else if (motif === "absolute_pin") {
+            const pinnedTarget = attackedTargets[0];
+            if (!pinnedTarget) continue;
             addBoardArrow(finding.attacker_square, pinnedTarget, "attack");
+            attackArrowsAdded = true;
           }
+
+          if (attackArrowsAdded) break;
         }
+
+        if (attackArrowsAdded) break;
       }
     }
   }
