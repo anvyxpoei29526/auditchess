@@ -14,6 +14,10 @@ from app.services.move_accuracy import (
     weighted_accuracy,
     weighted_accuracy_from_counts,
 )
+from app.services.opening_database import (
+    get_opening_database_stats,
+    resolve_opening,
+)
 
 
 def puzzle_review_interval_days(attempts: int, failed_attempts: int = 0) -> int:
@@ -261,29 +265,46 @@ def extract_game_clock_samples(pgn_text: str | None) -> list[dict]:
     return samples
 
 
-def build_opening_repertoire(
+def _build_opening_repertoire_details(
     completed_games: list[Game],
     moves_by_game: dict[int, list[MoveAnalysis]],
     game_sides: dict[int, list[str]],
-) -> list[dict]:
-    """Fasst vorhandene ECO-/Eröffnungsangaben je Farbe zusammen."""
+) -> tuple[list[dict], dict]:
+    """Ordnet Partien der ECO-Referenz zu und zeigt nur wiederholte Repertoireeinträge."""
     grouped: dict[tuple[str, str, str], dict] = {}
+    games_total = 0
+    games_from_reference = 0
+    games_from_pgn = 0
+    games_without_name = 0
 
     for game in completed_games:
         sides = game_sides.get(game.id, [])
         if not sides:
             continue
 
-        eco = (game.eco or "").strip().upper() or None
-        opening = (game.opening or "").strip() or None
-        if not eco and not opening:
+        games_total += 1
+        resolved = resolve_opening(
+            getattr(game, "pgn_text", None),
+            getattr(game, "eco", None),
+            getattr(game, "opening", None),
+        )
+        eco = (resolved.get("eco") or "").strip().upper() or None
+        opening = (resolved.get("opening") or "").strip() or None
+
+        if resolved.get("source") == "reference":
+            games_from_reference += 1
+        elif resolved.get("source") == "pgn":
+            games_from_pgn += 1
+
+        if not opening:
+            games_without_name += 1
             continue
 
         for side in sides:
-            key = (eco or "", opening or "", side)
+            key = (eco or "", opening.casefold(), side)
             entry = grouped.setdefault(key, {
                 "eco": eco,
-                "opening": opening or "Eröffnung ohne Namen",
+                "opening": opening,
                 "color": side,
                 "games": 0,
                 "wins": 0,
@@ -352,7 +373,36 @@ def build_opening_repertoire(
             item["color"],
         )
     )
-    return report[:12]
+    single_use_openings = sum(1 for item in report if item["games"] == 1)
+    repeated_openings = [
+        item for item in report if item["games"] >= 2
+    ]
+
+    summary = {
+        "games_total": games_total,
+        "games_named": games_total - games_without_name,
+        "games_from_reference": games_from_reference,
+        "games_from_pgn": games_from_pgn,
+        "games_without_name": games_without_name,
+        "unique_openings": len(report),
+        "repeated_openings": len(repeated_openings),
+        "single_use_openings": single_use_openings,
+    }
+    return repeated_openings[:12], summary
+
+
+def build_opening_repertoire(
+    completed_games: list[Game],
+    moves_by_game: dict[int, list[MoveAnalysis]],
+    game_sides: dict[int, list[str]],
+) -> list[dict]:
+    """Gibt nur mindestens zweimal gespielte Eröffnungen je Farbe zurück."""
+    report, _summary = _build_opening_repertoire_details(
+        completed_games,
+        moves_by_game,
+        game_sides,
+    )
+    return report
 
 
 def build_clock_analysis(
@@ -1125,11 +1175,12 @@ def build_player_intelligence(
             "evaluation_loss_cp": move.evaluation_loss_cp,
         })
 
-    opening_repertoire = build_opening_repertoire(
+    opening_repertoire, opening_repertoire_summary = _build_opening_repertoire_details(
         completed_games,
         moves_by_game,
         game_sides,
     )
+    opening_database = get_opening_database_stats()
     clock_analysis = build_clock_analysis(
         completed_games,
         moves_by_game,
@@ -1190,6 +1241,8 @@ def build_player_intelligence(
         },
         "phase_breakdown": phase_breakdown,
         "opening_repertoire": opening_repertoire,
+        "opening_repertoire_summary": opening_repertoire_summary,
+        "opening_database": opening_database,
         "clock_analysis": clock_analysis,
         "weakness_report": weakness_report,
         "training_plan": training_plan,
