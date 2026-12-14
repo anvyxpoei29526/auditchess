@@ -2390,14 +2390,16 @@ export default function PlayersPage() {
                     </div>
                     <div className="flex h-44 min-w-0 items-end gap-1 overflow-x-auto pb-2">
                       {report.game_trend.map((game, index) => (
-                        <div
+                        <Link
                           key={game.game_id}
-                          className="flex h-full min-w-[22px] flex-1 flex-col items-center justify-end gap-2"
-                          title={`Partie #${game.game_id} · ${game.date ?? "Datum unbekannt"} · gegen ${game.opponent ?? "Unbekannt"} · Fehlerquote ${formatPercent(game.error_rate_percent)} · ${game.error_moves} Fehler bei ${game.quality_moves} auswertbaren Zügen`}
+                          href={`/?game_id=${game.game_id}`}
+                          aria-label={`Partie #${game.game_id} gegen ${game.opponent ?? "Unbekannt"} öffnen`}
+                          className="group flex h-full min-w-[22px] flex-1 flex-col items-center justify-end gap-2 rounded-t-md outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                          title={`Partie #${game.game_id} · ${game.date ?? "Datum unbekannt"} · gegen ${game.opponent ?? "Unbekannt"} · Fehlerquote ${formatPercent(game.error_rate_percent)} · ${game.error_moves} Fehler bei ${game.quality_moves} auswertbaren Zügen · Partie öffnen`}
                         >
-                          <div className="flex h-36 w-full items-end rounded-t-md bg-slate-900/80 p-0.5">
+                          <div className="flex h-36 w-full items-end rounded-t-md bg-slate-900/80 p-0.5 transition group-hover:bg-slate-800">
                             <div
-                              className={`w-full rounded-t-sm ${errorBarColor(game.error_rate_percent)}`}
+                              className={`w-full rounded-t-sm ${errorBarColor(game.error_rate_percent)} transition-opacity group-hover:opacity-80`}
                               style={{
                                 height: game.error_rate_percent === null
                                   ? "0%"
@@ -2405,10 +2407,10 @@ export default function PlayersPage() {
                               }}
                             />
                           </div>
-                          <span className="text-[9px] tabular-nums text-slate-600">
+                          <span className="text-[9px] tabular-nums text-slate-600 transition group-hover:text-emerald-300">
                             {index + 1}
                           </span>
-                        </div>
+                        </Link>
                       ))}
                     </div>
                     <div className="mt-1 flex items-center justify-between text-[10px] text-slate-600">
@@ -2440,9 +2442,18 @@ export default function PlayersPage() {
                           className="grid gap-2 border-t border-slate-800 bg-[#0b1423] px-4 py-3 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_80px_110px_80px] sm:items-center sm:gap-3"
                         >
                           <div className="min-w-0">
-                            <div className="truncate text-sm font-medium text-slate-200">
-                              Partie #{game.game_id} · {game.opponent ?? "Unbekannt"}
-                            </div>
+                            <Link
+                              href={`/?game_id=${game.game_id}`}
+                              aria-label={`Partie #${game.game_id} gegen ${game.opponent ?? "Unbekannt"} öffnen`}
+                              className="group inline-flex max-w-full flex-col rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                            >
+                              <span className="truncate text-sm font-medium text-slate-200 transition group-hover:text-emerald-300">
+                                Partie #{game.game_id} · {game.opponent ?? "Unbekannt"}
+                              </span>
+                              <span className="mt-0.5 text-[10px] text-slate-600 transition group-hover:text-emerald-400">
+                                Partie öffnen
+                              </span>
+                            </Link>
                           </div>
                           <div className="text-xs text-slate-500">
                             {game.date ?? "Datum unbekannt"} · {colorLabel(game.color)} · {resultLabel(game.result)}
