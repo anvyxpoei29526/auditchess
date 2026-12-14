@@ -2797,6 +2797,10 @@ export default function Home() {
                               boardOrientation: userColor,
                               allowDragging: !pendingPromotion,
                               showNotation: true,
+                              // react-chessboard dimmt das Ursprungsstück
+                              // beim Ziehen standardmäßig auf 50 % Deckkraft.
+                              // Für eine gleichmäßige Darstellung bleibt es voll sichtbar.
+                              draggingPieceGhostStyle: { opacity: 1 },
                               onPieceDrop: handlePieceDrop,
                               onSquareClick: handleSquareClick,
                               squareRenderer: ({ square, piece, children }) => (
