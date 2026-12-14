@@ -126,6 +126,24 @@ class MoveClassificationTests(unittest.TestCase):
         )
         self.assertEqual(result, "excellent")
 
+    def test_checkmating_move_is_never_classified_as_a_missed_chance(self):
+        # Qe8# in einer einfachen Mattstellung. Auch wenn der übergebene
+        # Engine-Bestzug abweicht und keine Nachbewertung vorliegt, ist Matt
+        # eine erfolgreiche Ausführung und keine verpasste Materialchance.
+        fen = "7k/5Qpp/8/8/8/8/8/6K1 w - - 0 1"
+        result = classify_move(
+            loss_cp=300,
+            played_move="f7e8",
+            best_move="g1f1",
+            before_cp=0,
+            after_cp=None,
+            before_fen=fen,
+            before_info={"pv": [chess.Move.from_uci("g1f1")]},
+            after_info={"pv": []},
+            book_dir=self.book_dir,
+        )
+        self.assertEqual(result, "best")
+
     def test_best_move_is_preserved(self):
         result = classify_move(
             loss_cp=0,
@@ -309,6 +327,41 @@ class MoveClassificationTests(unittest.TestCase):
 
         self.assertEqual(result, "blunder")
 
+    def test_brilliant_sacrifice_uses_engine_confirmed_compensation(self):
+        fen = "3r3k/q7/8/8/8/p1N5/1P6/R6K w - - 0 1"
+        move = "c3d5"
+        after_line = ["d8d5", "h1g2", "h8g7"]
+
+        engine = FakeEngine([
+            {
+                "pv": [chess.Move.from_uci(move)],
+                "score": FakeScore(500),
+            },
+            {
+                "pv": [chess.Move.from_uci("h1g2")],
+                "score": FakeScore(200),
+            },
+        ])
+
+        result = classify_move(
+            loss_cp=0,
+            played_move=move,
+            best_move=move,
+            before_cp=0,
+            after_cp=0,
+            before_fen=fen,
+            before_info={
+                "pv": [chess.Move.from_uci(uci) for uci in [move, *after_line]]
+            },
+            after_info={
+                "pv": [chess.Move.from_uci(uci) for uci in after_line]
+            },
+            engine=engine,
+            book_dir=self.book_dir,
+        )
+
+        self.assertEqual(result, "brilliant")
+
     def test_brilliant_sacrifice_requires_delayed_material_gain(self):
         fen = "3r3k/q7/8/8/8/p1N5/1P6/R6K w - - 0 1"
         best_line = [
@@ -414,12 +467,12 @@ class MoveClassificationTests(unittest.TestCase):
 
         self.assertEqual(result, "great")
 
-    def test_great_requires_a_gap_of_at_least_three_pawns(self):
+    def test_great_requires_a_gap_of_at_least_150_cp(self):
         fen = "4k3/8/8/8/8/8/8/4K2R w - - 0 1"
         engine = FakeEngine([
             {
                 "pv": [chess.Move.from_uci("h1h2")],
-                "score": FakeScore(299),
+                "score": FakeScore(149),
             },
             {
                 "pv": [chess.Move.from_uci("e1d1")],
