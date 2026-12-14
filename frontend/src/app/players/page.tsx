@@ -1577,10 +1577,12 @@ export default function PlayersPage() {
                   </span>
                 </div>
                 <p className="mt-2 text-[11px] leading-5 text-slate-500">
-                  In {report.opening_repertoire_summary.games_total} Partien erkannt:
-                  {" "}{report.opening_repertoire_summary.games_named} mit Eröffnungsnamen,
-                  {" "}{report.opening_repertoire_summary.games_from_reference} davon über die Zugfolge zugeordnet.
-                  {" "}{report.opening_repertoire_summary.single_use_openings} einmalige Einträge ausgeblendet.
+                  In {report.opening_repertoire_summary.games_total} Partien:
+                  {" "}{report.opening_repertoire_summary.games_named} mit Namen
+                  ({report.opening_repertoire_summary.games_from_reference} aus der Zugfolge,
+                  {" "}{report.opening_repertoire_summary.games_from_pgn} aus PGN-Angaben),
+                  {" "}{report.opening_repertoire_summary.games_without_name} ohne Zuordnung.
+                  {" "}{report.opening_repertoire_summary.single_use_openings} einmalige Familien ausgeblendet.
                 </p>
                 {report.opening_repertoire.length === 0 ? (
                   <p className="mt-5 rounded-xl border border-dashed border-slate-700 p-4 text-sm text-slate-500">
