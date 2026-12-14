@@ -256,13 +256,13 @@ class OpeningAndClockAnalysisTests(unittest.TestCase):
             SimpleNamespace(
                 id=1,
                 eco="B20",
-                opening="Sizilianische Verteidigung",
+                opening="Sizilianische Verteidigung: Alapin",
                 result="1-0",
             ),
             SimpleNamespace(
                 id=2,
-                eco="B20",
-                opening="Sizilianische Verteidigung",
+                eco="B90",
+                opening="Sizilianische Verteidigung: Najdorf",
                 result="1-0",
             ),
         ]
@@ -279,7 +279,9 @@ class OpeningAndClockAnalysisTests(unittest.TestCase):
             {1: ["white"], 2: ["white"]},
         )
         self.assertEqual(len(report), 1)
-        self.assertEqual(report[0]["eco"], "B20")
+        self.assertIsNone(report[0]["eco"])
+        self.assertEqual(report[0]["eco_codes"], ["B20", "B90"])
+        self.assertEqual(report[0]["variants"], 2)
         self.assertEqual(report[0]["color"], "white")
         self.assertEqual(report[0]["games"], 2)
         self.assertEqual(report[0]["score_percentage"], 100.0)
