@@ -344,9 +344,15 @@ def build_clock_analysis(
             if move is None or move.color != sample["color"]:
                 continue
             annotated_game_ids.add(game.id)
+            recorded_game = games_by_id.get(game.id) or game
             samples.append({
                 "game_id": game.id,
                 "date": game.game_date,
+                "opponent": (
+                    recorded_game.black
+                    if sample["color"] == "white"
+                    else recorded_game.white
+                ),
                 "move_number": move.move_number,
                 "color": move.color,
                 "san": move.san,
