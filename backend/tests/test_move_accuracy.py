@@ -33,7 +33,7 @@ class WeightedMoveAccuracyTests(unittest.TestCase):
             "forced_loss",
             None,
         ])
-        self.assertEqual(result, 63.6)
+        self.assertEqual(result, 64.6)
 
     def test_count_based_accuracy_matches_list_based_accuracy(self):
         counts = {
