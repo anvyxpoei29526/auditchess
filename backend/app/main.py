@@ -2666,6 +2666,8 @@ def attempt_player_puzzle(
     db: Session = Depends(get_db),
 ):
     """Prüft einen Rätselzug mit Stockfish und speichert den Lernfortschritt."""
+    from app.services.player_analysis_service import puzzle_review_interval_days
+
     player_name = request.player_name.strip()
     if not player_name:
         raise HTTPException(
