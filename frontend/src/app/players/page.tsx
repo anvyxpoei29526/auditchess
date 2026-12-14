@@ -1025,14 +1025,18 @@ export default function PlayersPage() {
     <main className="min-h-screen bg-gradient-to-b from-[#0b1423] via-[#080d18] to-[#070b14] text-slate-100">
       <header className="border-b border-slate-800 bg-[#0c1422]">
         <div className="mx-auto flex max-w-[1320px] items-center justify-between gap-4 px-6 py-5">
-          <div>
+          <Link
+            href="/"
+            aria-label="AuditChess – zur Startseite"
+            className="rounded-md outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-4 focus-visible:ring-offset-[#0c1422]"
+          >
             <div className="text-xs font-bold tracking-[0.3em] text-emerald-400">
               CHESS INTELLIGENCE
             </div>
             <h1 className="mt-1 text-2xl font-bold tracking-tight">
               Spieleranalyse
             </h1>
-          </div>
+          </Link>
 
           <div className="flex items-center gap-2">
             <Link
