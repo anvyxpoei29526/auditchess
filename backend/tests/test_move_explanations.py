@@ -235,8 +235,9 @@ class MoveExplanationTests(unittest.TestCase):
         played = chess.Move.from_uci("c8e6")
         self.assertIn(played, before.legal_moves)
 
-        after = before.copy(stack=False)
-        after.push(played)
+        after_played = before.copy(stack=False)
+        after_played.push(played)
+        after = after_played.copy(stack=False)
         opponent_reply = chess.Move.from_uci("b3e6")
         recapture = chess.Move.from_uci("f7e6")
         self.assertIn(opponent_reply, after.legal_moves)
@@ -246,7 +247,7 @@ class MoveExplanationTests(unittest.TestCase):
         explanation = build_move_explanation(
             classification="inaccuracy",
             before_fen=before_fen,
-            after_fen=before.copy(stack=False).fen(),
+            after_fen=after_played.fen(),
             move_number=5,
             mover_is_white=False,
             played_move_uci=played.uci(),
