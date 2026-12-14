@@ -318,25 +318,34 @@ def analyze_game(
 
                 fen_after = board.fen()
 
-                # Stellung nach dem tatsächlich gespielten Zug.
-                after_info = analyse_primary_line(
-                    engine,
-                    board,
-                    limit,
-                    multipv,
-                )
+                # Eine Mattstellung ist bereits vollständig entschieden.
+                # Stockfish soll nicht nochmals auf einem Brett ohne legale
+                # Antwortzüge befragt werden.
+                if board.is_checkmate():
+                    after_info = {"pv": []}
+                    after_cp = None
+                    after_mate_for_mover = None
+                    mate_after_white = None
+                else:
+                    # Stellung nach dem tatsächlich gespielten Zug.
+                    after_info = analyse_primary_line(
+                        engine,
+                        board,
+                        limit,
+                        multipv,
+                    )
 
-                after_cp = score_in_white_cp(
-                    after_info
-                )
+                    after_cp = score_in_white_cp(
+                        after_info
+                    )
 
-                after_mate_for_mover = (
-                    after_info["score"].pov(mover).mate()
-                )
+                    after_mate_for_mover = (
+                        after_info["score"].pov(mover).mate()
+                    )
 
-                mate_after_white = (
-                    after_info["score"].pov(chess.WHITE).mate()
-                )
+                    mate_after_white = (
+                        after_info["score"].pov(chess.WHITE).mate()
+                    )
 
                 # Beste gegnerische Antwort nach dem tatsächlich
                 # gespielten Zug aus der Stockfish-Analyse ermitteln.
@@ -396,7 +405,8 @@ def analyze_game(
                         "brilliant",
                     }
                     or (
-                        before_mate_for_mover is not None
+                        not board.is_checkmate()
+                        and before_mate_for_mover is not None
                         and before_mate_for_mover > 0
                         and (
                             after_mate_for_mover is None
