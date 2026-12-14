@@ -188,23 +188,6 @@ function pieceLabel(piece: string): string {
   return names[piece] ?? "Figur";
 }
 
-function formatEvaluationForMover(
-  position: SequencePosition,
-  mover: "w" | "b"
-): string {
-  const sign = mover === "w" ? 1 : -1;
-  if (position.mate_white !== null) {
-    const mateForMover = position.mate_white * sign;
-    if (mateForMover > 0) return `Matt für dich in ${mateForMover}`;
-    if (mateForMover < 0) return `Du stehst in ${Math.abs(mateForMover)} matt`;
-    return "Mattstellung";
-  }
-  if (position.evaluation_cp_white === null) return "nicht verfügbar";
-  const cp = position.evaluation_cp_white * sign;
-  const pawns = cp / 100;
-  return `${pawns > 0 ? "+" : ""}${pawns.toFixed(2).replace(".", ",")} Bauern`;
-}
-
 function uciForMove(fen: string, san: string): string {
   const board = new Chess(fen);
   const move = board.move(san);
