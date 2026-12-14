@@ -177,7 +177,7 @@ class PuzzleSpacedRepetitionTests(unittest.TestCase):
         self.assertEqual(puzzle_review_interval_days(6), 30)
         self.assertEqual(puzzle_review_interval_days(20), 30)
 
-    def test_failed_attempts_reduce_the_success_streak_interval(self):
+    def test_failed_attempts_reduce_the_review_interval(self):
         self.assertEqual(puzzle_review_interval_days(4, 3), 1)
         self.assertEqual(puzzle_review_interval_days(5, 3), 2)
         self.assertEqual(puzzle_review_interval_days(5, 2), 4)
@@ -224,6 +224,23 @@ class OpeningAndClockAnalysisTests(unittest.TestCase):
         samples = extract_game_clock_samples(pgn)
         self.assertEqual([item["seconds"] for item in samples], [3.0, 2.0, 6.0, 6.0])
         self.assertEqual([item["color"] for item in samples], ["white", "black", "white", "black"])
+
+    def test_missing_first_clock_sample_is_not_counted_as_one_move(self):
+        pgn = """[Event "Partial clocks"]
+[TimeControl "600+5"]
+[White "Alice"]
+[Black "Bob"]
+[Result "*"]
+
+1. e4 e5 {[%clk 0:10:02]} 2. Nf3 {[%clk 0:09:50]} Nc6 {[%clk 0:09:55]} 3. Bb5 {[%clk 0:09:47]} *
+"""
+        samples = extract_game_clock_samples(pgn)
+        # Weiß' erste fehlende Uhrannotation wird nicht mit Zug 2 verrechnet.
+        # Die beiden späteren, lückenlosen Intervalle bleiben auswertbar.
+        self.assertEqual(
+            [(item["color"], item["ply"], item["seconds"]) for item in samples],
+            [("black", 2, 3.0), ("black", 4, 12.0), ("white", 5, 8.0)],
+        )
 
     def test_missing_clock_comments_return_no_estimates(self):
         pgn = """[Event "No clocks"]
