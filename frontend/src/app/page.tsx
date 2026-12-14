@@ -1540,11 +1540,18 @@ export default function Home() {
       "skewer_candidate",
       "absolute_pin",
     ]);
-    const visibleFindings = (selectedMove.tactical_findings ?? []).filter(
+    const availableFindings = (selectedMove.tactical_findings ?? []).filter(
       (finding) =>
         allowedMotifs.has(finding.motif)
         && !["refuted", "superseded"].includes(finding.confidence)
     );
+    // Pro Stellung nur ein Motiv zeigen; Gabel hat Vorrang, danach Spieß,
+    // zuletzt die absolute Fesselung.
+    const visibleFinding = (
+      ["fork_candidate", "skewer_candidate", "absolute_pin"] as const
+    ).map((motif) => availableFindings.find((finding) => finding.motif === motif))
+      .find((finding) => finding !== undefined);
+    const visibleFindings = visibleFinding ? [visibleFinding] : [];
     const poorMove = [
       "inaccuracy", "mistake", "blunder", "miss", "missed_mate",
     ].includes(selectedMove.classification);
@@ -1614,6 +1621,9 @@ export default function Home() {
               targetPiece
               && targetPiece.color !== replyColor
               && replyBoard?.isAttacked(target, replyColor)
+              // Keine Pfeile auf gedeckte Figuren: eine bloße Deckung
+              // oder ein Angriff auf ein leeres Feld ist kein Motivpfeil.
+              && !replyBoard?.isAttacked(target, targetPiece.color)
             );
           });
 
@@ -2704,7 +2714,7 @@ export default function Home() {
                             >
                               <defs>
                                 <marker
-                                  id="audit-chess-arrowhead"
+                                  id="audit-chess-arrowhead-red"
                                   markerWidth="0.34"
                                   markerHeight="0.34"
                                   refX="0.29"
@@ -2712,7 +2722,18 @@ export default function Home() {
                                   orient="auto"
                                   markerUnits="userSpaceOnUse"
                                 >
-                                  <path d="M 0 0 L 0.34 0.17 L 0 0.34 z" fill="context-stroke" />
+                                  <path d="M 0 0 L 0.34 0.17 L 0 0.34 z" fill="#ef4444" />
+                                </marker>
+                                <marker
+                                  id="audit-chess-arrowhead-amber"
+                                  markerWidth="0.34"
+                                  markerHeight="0.34"
+                                  refX="0.29"
+                                  refY="0.17"
+                                  orient="auto"
+                                  markerUnits="userSpaceOnUse"
+                                >
+                                  <path d="M 0 0 L 0.34 0.17 L 0 0.34 z" fill="#f59e0b" />
                                 </marker>
                               </defs>
                               {boardAnnotationArrows.map((arrow) => {
@@ -2730,7 +2751,9 @@ export default function Home() {
                                       strokeLinecap="round"
                                       strokeDasharray={arrow.kind === "reply" ? undefined : "0.16 0.12"}
                                       opacity={arrow.kind === "reply" ? 1 : 0.92}
-                                      markerEnd="url(#audit-chess-arrowhead)"
+                                      markerEnd={arrow.kind === "reply"
+                                        ? "url(#audit-chess-arrowhead-red)"
+                                        : "url(#audit-chess-arrowhead-amber)"}
                                     />
                                   </g>
                                 );
@@ -2740,7 +2763,7 @@ export default function Home() {
                           </div>
                           {boardAnnotationArrows.length > 0 && (
                             <p className="mt-2 text-[10px] leading-4 text-red-300/90">
-                              Rot: bester Antwortzug. Gelb gestrichelt: tatsächlich angegriffene Figuren bei Gabel, Spieß oder Fesselung.
+                              Rot: Antwortzug. Gelb gestrichelt: ungedeckte angegriffene Figur bei einer Gabel, einem Spieß oder einer Fesselung.
                             </p>
                           )}
                           {pendingPromotion && (
