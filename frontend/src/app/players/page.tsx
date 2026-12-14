@@ -925,13 +925,13 @@ export default function PlayersPage() {
     if (!puzzles.length) return;
     setPendingPuzzlePromotion(null);
 
-    const nextUnsolved = puzzles.findIndex(
-      (item, index) => index > puzzleIndex && !item.solved
+    const nextDue = puzzles.findIndex(
+      (item, index) => index > puzzleIndex && (!item.solved || item.review_due)
     );
 
-    if (nextUnsolved >= 0) {
-      setPuzzleIndex(nextUnsolved);
-      setPuzzleFen(puzzles[nextUnsolved].fen);
+    if (nextDue >= 0) {
+      setPuzzleIndex(nextDue);
+      setPuzzleFen(puzzles[nextDue].fen);
     } else {
       setPuzzleIndex(puzzles.length);
       setPuzzleFen("");
@@ -1770,7 +1770,7 @@ export default function PlayersPage() {
                   </div>
                   <div className="rounded-xl border border-slate-700 bg-slate-900/70 px-3 py-2">
                     <div className="text-lg font-bold tabular-nums text-white">{puzzleStats.remaining}</div>
-                    <div className="text-[10px] text-slate-500">Offen</div>
+                    <div className="text-[10px] text-slate-500">Fällig</div>
                   </div>
                 </div>
               </div>
@@ -1808,15 +1808,15 @@ export default function PlayersPage() {
                     {puzzleStats.total === 0
                       ? "Noch keine passenden Rätsel"
                       : puzzleStats.remaining === 0
-                        ? "Alle angezeigten Aufgaben gelöst"
-                        : "Alle geladenen Aufgaben durchgesehen"}
+                        ? "Alle derzeit fälligen Aufgaben erledigt"
+                        : "Alle derzeit geladenen Aufgaben bearbeitet"}
                   </h4>
                   <p className="mx-auto mt-2 max-w-xl text-sm leading-6 text-slate-500">
                     {puzzleStats.total === 0
                       ? "Nach der vollständigen Analyse Deiner Partien werden hier Patzer, Fehler, verpasste Gewinnchancen und Mattmöglichkeiten als Aufgaben angeboten."
                       : puzzleStats.remaining === 0
-                        ? "Du hast die derzeit bereitgestellten Fehlerstellungen gemeistert. Weitere passende Rätsel erscheinen nach neuen Partien oder erneuter Analyse."
-                        : `Noch ${puzzleStats.remaining} Aufgaben sind offen. Lade die Spieleranalyse erneut, um ungelöste Stellungen wieder aufzunehmen.`}
+                        ? "Du hast alle fälligen Stellungen gelöst. Bereits gelöste Aufgaben kehren nach 1, 2, 4, 8, 16 und höchstens 30 Tagen zurück; neue Fehleraufgaben erscheinen nach weiteren analysierten Partien."
+                        : `Noch ${puzzleStats.remaining} Aufgaben sind zur Lösung oder Wiederholung fällig. Lade die Spieleranalyse erneut, sobald neue Partien ausgewertet sind.`}
                   </p>
                 </div>
               ) : (
