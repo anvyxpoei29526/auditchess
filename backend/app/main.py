@@ -266,6 +266,18 @@ async def lifespan(app: FastAPI):
             WHERE external_id IS NOT NULL
         """))
 
+    # Neue Wiederholungsfelder für bereits bestehende Rätsel-Fortschrittstabellen.
+    # create_all() legt Tabellen an, ergänzt jedoch keine Spalten vorhandener Tabellen.
+    with engine.begin() as connection:
+        connection.execute(text("""
+            ALTER TABLE puzzle_progress
+            ADD COLUMN IF NOT EXISTS last_attempt_at TIMESTAMP WITH TIME ZONE
+        """))
+        connection.execute(text("""
+            ALTER TABLE puzzle_progress
+            ADD COLUMN IF NOT EXISTS solved_at TIMESTAMP WITH TIME ZONE
+        """))
+
     yield
 
 
