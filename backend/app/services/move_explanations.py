@@ -331,12 +331,16 @@ def _build_exchange_structure_explanation(
         consequences = []
         if new_isolated:
             squares = ", ".join(chess.square_name(sq) for sq in sorted(new_isolated))
-            consequences.append(f"einen isolierten Bauern auf {squares}")
+            consequences.append(
+                f"Dadurch bleibt ein isolierter Bauer auf {squares} zurück."
+            )
         if new_doubled:
             files_text = ", ".join(chess.FILE_NAMES[file_index] for file_index in sorted(new_doubled))
-            consequences.append(f"Doppelbauern auf der {files_text}-Linie")
+            consequences.append(
+                f"Außerdem entstehen Doppelbauern auf der {files_text}-Linie."
+            )
         if more_islands and not new_isolated:
-            consequences.append("einen stärker zersplitterten Bauernverband")
+            consequences.append("Dein Bauernverband wird dadurch stärker zersplittert.")
 
         if (
             capturing_piece is not None
@@ -357,10 +361,10 @@ def _build_exchange_structure_explanation(
             )
 
         return (
-            f"Der {exchange_name} {capture_san} {recapture_san} schadet dir auch "
-            f"positionell: {' '.join(consequences)} bleiben zurück. "
-            f"{recapture_detail} Diese Bauern sind schwerer zu decken und "
-            "können im Endspiel zu langfristigen Schwächen werden."
+            f"Der {exchange_name} {capture_san} {recapture_san} schwächt deine "
+            f"Bauernstruktur. {recapture_detail} {' '.join(consequences)} "
+            "Derartige Schwächen sind schwerer zu decken und können im "
+            "Endspiel zum Nachteil werden."
         )
     except (ValueError, TypeError, IndexError):
         return None
