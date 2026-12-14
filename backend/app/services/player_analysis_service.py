@@ -1,7 +1,11 @@
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
+import io
+import re
+import statistics
 
 import chess
+import chess.pgn
 from sqlalchemy.orm import Session
 
 from app.models import Game, MoveAnalysis, TacticalFinding
@@ -107,6 +111,275 @@ def _game_chronology_timestamp(game: Game) -> float:
 
     return 0.0
 
+
+
+
+
+CLOCK_COMMENT_RE = re.compile(r"\[%clk\s+([0-9:.]+)\]", re.IGNORECASE)
+SIMPLE_TIME_CONTROL_RE = re.compile(
+    r"^(?P<base>\d+(?:\.\d+)?)(?:\+(?P<increment>\d+(?:\.\d+)?))?$"
+)
+
+
+def _clock_text_to_seconds(value: str) -> float | None:
+    """Wandelt PGN-Uhrzeiten wie 0:09:58.3 oder 598.3 in Sekunden um."""
+    try:
+        parts = value.strip().split(":")
+        if not parts or len(parts) > 3:
+            return None
+        numbers = [float(part) for part in parts]
+        if any(number < 0 for number in numbers):
+            return None
+        if len(numbers) == 3:
+            hours, minutes, seconds = numbers
+            if minutes >= 60 or seconds >= 60:
+                return None
+            return hours * 3600 + minutes * 60 + seconds
+        if len(numbers) == 2:
+            minutes, seconds = numbers
+            if seconds >= 60:
+                return None
+            return minutes * 60 + seconds
+        return numbers[0]
+    except (TypeError, ValueError):
+        return None
+
+
+def _simple_time_control(header_value: str | None) -> tuple[float, float] | None:
+    """Liest einfache Fischer-Zeitkontrollen; gestaffelte Formate bleiben außen vor."""
+    match = SIMPLE_TIME_CONTROL_RE.fullmatch((header_value or "").strip())
+    if not match:
+        return None
+    try:
+        base = float(match.group("base"))
+        increment = float(match.group("increment") or 0)
+    except (TypeError, ValueError):
+        return None
+    if base <= 0 or increment < 0:
+        return None
+    return base, increment
+
+
+def extract_game_clock_samples(pgn_text: str | None) -> list[dict]:
+    """
+    Ermittelt Zugzeiten aus PGN-[%clk]-Kommentaren und einer einfachen
+    TimeControl-Angabe. Ohne verlässliche Uhrdaten werden keine Schätzwerte erfunden.
+    """
+    if not pgn_text:
+        return []
+
+    try:
+        game = chess.pgn.read_game(io.StringIO(pgn_text))
+    except Exception:
+        return []
+    if game is None:
+        return []
+
+    control = _simple_time_control(game.headers.get("TimeControl"))
+    if control is None:
+        return []
+    initial_seconds, increment_seconds = control
+    previous_clock = {
+        chess.WHITE: initial_seconds,
+        chess.BLACK: initial_seconds,
+    }
+    previous_ply = {chess.WHITE: 0, chess.BLACK: 0}
+    samples = []
+
+    for node in game.mainline():
+        match = CLOCK_COMMENT_RE.search(node.comment or "")
+        if not match:
+            continue
+
+        current_seconds = _clock_text_to_seconds(match.group(1))
+        if current_seconds is None:
+            continue
+
+        try:
+            mover_color = node.parent.board().turn
+        except (AttributeError, ValueError):
+            continue
+
+        ply = node.ply()
+        has_consecutive_clock = ply - previous_ply[mover_color] == 2 or previous_ply[mover_color] == 0
+        elapsed = (
+            previous_clock[mover_color]
+            + increment_seconds
+            - current_seconds
+        )
+
+        # Ein Rücksprung der Uhr oder eine fehlende Zwischenannotation darf
+        # nicht als lange Bedenkzeit ausgegeben werden.
+        if has_consecutive_clock and -0.75 <= elapsed <= 6 * 3600:
+            samples.append({
+                "ply": ply,
+                "color": "white" if mover_color == chess.WHITE else "black",
+                "seconds": round(max(0.0, elapsed), 1),
+            })
+
+        previous_clock[mover_color] = current_seconds
+        previous_ply[mover_color] = ply
+
+    return samples
+
+
+def build_opening_repertoire(
+    completed_games: list[Game],
+    moves_by_game: dict[int, list[MoveAnalysis]],
+    game_sides: dict[int, list[str]],
+) -> list[dict]:
+    """Fasst vorhandene ECO-/Eröffnungsangaben je Farbe zusammen."""
+    grouped: dict[tuple[str, str, str], dict] = {}
+
+    for game in completed_games:
+        sides = game_sides.get(game.id, [])
+        if not sides:
+            continue
+
+        eco = (game.eco or "").strip().upper() or None
+        opening = (game.opening or "").strip() or None
+        if not eco and not opening:
+            continue
+
+        for side in sides:
+            key = (eco or "", opening or "", side)
+            entry = grouped.setdefault(key, {
+                "eco": eco,
+                "opening": opening or "Eröffnung ohne Namen",
+                "color": side,
+                "games": 0,
+                "wins": 0,
+                "draws": 0,
+                "losses": 0,
+                "score_points": 0.0,
+                "player_moves": [],
+                "error_moves": 0,
+                "quality_moves": 0,
+            })
+            entry["games"] += 1
+
+            if game.result == "1/2-1/2":
+                entry["draws"] += 1
+                entry["score_points"] += 0.5
+            elif (
+                (game.result == "1-0" and side == "white")
+                or (game.result == "0-1" and side == "black")
+            ):
+                entry["wins"] += 1
+                entry["score_points"] += 1.0
+            elif game.result in {"1-0", "0-1"}:
+                entry["losses"] += 1
+
+            side_moves = [
+                move for move in moves_by_game.get(game.id, [])
+                if move.color == side
+            ]
+            entry["player_moves"].extend(side_moves)
+            for move in side_moves:
+                if move.classification in ERROR_CLASSIFICATIONS:
+                    entry["error_moves"] += 1
+                if move.classification not in {"book", "unclassified", None}:
+                    entry["quality_moves"] += 1
+
+    report = []
+    for entry in grouped.values():
+        rated_games = entry["wins"] + entry["draws"] + entry["losses"]
+        quality_moves = entry["quality_moves"]
+        report.append({
+            "eco": entry["eco"],
+            "opening": entry["opening"],
+            "color": entry["color"],
+            "games": entry["games"],
+            "wins": entry["wins"],
+            "draws": entry["draws"],
+            "losses": entry["losses"],
+            "score_percentage": (
+                round(entry["score_points"] / rated_games * 100, 1)
+                if rated_games else None
+            ),
+            "accuracy_percent": weighted_accuracy(
+                move.classification for move in entry["player_moves"]
+            ),
+            "error_rate_percent": (
+                round(entry["error_moves"] / quality_moves * 100, 1)
+                if quality_moves else None
+            ),
+        })
+
+    report.sort(
+        key=lambda item: (
+            -item["games"],
+            item["score_percentage"] if item["score_percentage"] is not None else -1,
+            item["opening"].casefold(),
+            item["color"],
+        )
+    )
+    return report[:12]
+
+
+def build_clock_analysis(
+    completed_games: list[Game],
+    moves_by_game: dict[int, list[MoveAnalysis]],
+    game_sides: dict[int, list[str]],
+    games_by_id: dict[int, Game],
+) -> dict:
+    """Erstellt Zeitkennzahlen nur aus vorhandenen und auswertbaren PGN-Uhrdaten."""
+    move_lookup = {
+        (game_id, move.ply): move
+        for game_id, moves in moves_by_game.items()
+        for move in moves
+    }
+    samples = []
+    annotated_game_ids = set()
+
+    for game in completed_games:
+        player_sides = set(game_sides.get(game.id, []))
+        if not player_sides:
+            continue
+        game_samples = extract_game_clock_samples(game.pgn_text)
+        for sample in game_samples:
+            if sample["color"] not in player_sides:
+                continue
+            move = move_lookup.get((game.id, sample["ply"]))
+            if move is None or move.color != sample["color"]:
+                continue
+            annotated_game_ids.add(game.id)
+            samples.append({
+                "game_id": game.id,
+                "date": game.game_date,
+                "move_number": move.move_number,
+                "color": move.color,
+                "san": move.san,
+                "seconds": sample["seconds"],
+                "classification": move.classification,
+                "phase": classify_game_phase(move.fen_before),
+            })
+
+    durations = [item["seconds"] for item in samples]
+    longest = sorted(
+        samples,
+        key=lambda item: item["seconds"],
+        reverse=True,
+    )[:5]
+
+    return {
+        "available": bool(samples),
+        "annotated_games": len(annotated_game_ids),
+        "moves_with_clock": len(samples),
+        "average_thinking_seconds": (
+            round(statistics.mean(durations), 1) if durations else None
+        ),
+        "median_thinking_seconds": (
+            round(statistics.median(durations), 1) if durations else None
+        ),
+        "longest_thinking_moves": longest,
+        "note": (
+            "Aus PGN-Uhrkommentaren und einfacher TimeControl berechnet."
+            if samples else
+            "Keine auswertbaren Zuguhren gefunden. Benötigt werden PGN-[%clk]-Kommentare "
+            "und eine einfache TimeControl-Angabe wie 600+5."
+        ),
+    }
 
 
 def build_weakness_report(
