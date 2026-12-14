@@ -234,7 +234,12 @@ def extract_game_clock_samples(pgn_text: str | None) -> list[dict]:
             continue
 
         ply = node.ply()
-        has_consecutive_clock = ply - previous_ply[mover_color] == 2 or previous_ply[mover_color] == 0
+        first_expected_ply = 1 if mover_color == chess.WHITE else 2
+        has_consecutive_clock = (
+            ply == first_expected_ply
+            if previous_ply[mover_color] == 0
+            else ply - previous_ply[mover_color] == 2
+        )
         elapsed = (
             previous_clock[mover_color]
             + increment_seconds
