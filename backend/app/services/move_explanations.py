@@ -710,11 +710,6 @@ def _build_miss_explanation(
             "Sie hätte einen größeren Materialgewinn ermöglicht."
         )
 
-    if best_pv_san:
-        parts.append(
-            f"Die verpasste Engine-Hauptvariante lautet: {best_pv_san}."
-        )
-
     best_gain = _material_delta_for_pv(before_fen, best_pv)
     actual_line = [chess.Move.from_uci(played_move_uci)]
     actual_line.extend(list(opponent_pv or []))
@@ -1067,12 +1062,9 @@ def build_move_explanation(
     if after_mate_for_mover is not None and after_mate_for_mover < 0:
         mate_distance = abs(after_mate_for_mover)
         reply = opponent_best_move_san or "die beste gegnerische Fortsetzung"
-        line_text = (opponent_pv_san or "").strip()
         detail = f"Der Gegner kann mit {reply} eine forcierte Mattfolge einleiten."
         if mate_distance > 0:
             detail += f" Stockfish meldet Matt in {mate_distance}."
-        if line_text:
-            detail += f" Die berechnete Folge beginnt: {line_text}."
         parts.append(detail)
         return " ".join(parts)
 
@@ -1105,22 +1097,19 @@ def build_move_explanation(
             )
     else:
         reply = opponent_best_move_san
-        line_text = (opponent_pv_san or "").strip()
         if reply:
             parts.append(
                 f"Die stärkste gegnerische Antwort ist {reply}. "
-                "Die längere Stockfish-Nachsuche bestätigt einen erheblichen "
-                "Stellungsverlust, weist in der Hauptvariante aber keinen "
-                "eindeutigen dauerhaften Figurenverlust nach."
+                "Sie verschlechtert deine Stellung deutlich; ein dauerhafter "
+                "Figurenverlust läßt sich in der geprüften Folge jedoch nicht "
+                "belegen."
             )
         else:
             parts.append(
-                "Die längere Stockfish-Nachsuche bestätigt einen erheblichen "
-                "Stellungsverlust, kann ihn in der vorliegenden Variante "
-                "aber keinem einzelnen Materialschlag zuordnen."
+                "Die geprüfte Engine-Folge bestätigt einen deutlichen "
+                "Stellungsverlust, ohne einen einzelnen Materialschlag als "
+                "Ursache nachzuweisen."
             )
-        if line_text:
-            parts.append(f"Die berechnete Fortsetzung lautet: {line_text}.")
 
     if (
         before_cp_for_mover is not None
@@ -1134,8 +1123,4 @@ def build_move_explanation(
             f"{before} auf {after} Bauern."
         )
 
-    parts.append(
-        "Die Einordnung beruht auf einer verlängerten lokalen Stockfish-Suche; "
-        "die Hauptvariante zeigt den konkreten Grund und die beste bekannte Widerlegung."
-    )
     return " ".join(parts)
