@@ -130,11 +130,11 @@ class MoveClassificationTests(unittest.TestCase):
         # Qe8# in einer einfachen Mattstellung. Auch wenn der übergebene
         # Engine-Bestzug abweicht und keine Nachbewertung vorliegt, ist Matt
         # eine erfolgreiche Ausführung und keine verpasste Materialchance.
-        fen = "7k/5Qpp/8/8/8/8/8/6K1 w - - 0 1"
+        fen = "rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq g3 0 2"
         result = classify_move(
             loss_cp=300,
-            played_move="f7e8",
-            best_move="g1f1",
+            played_move="d8h4",
+            best_move="d8e7",
             before_cp=0,
             after_cp=None,
             before_fen=fen,
@@ -362,7 +362,7 @@ class MoveClassificationTests(unittest.TestCase):
 
         self.assertEqual(result, "brilliant")
 
-    def test_brilliant_sacrifice_requires_delayed_material_gain(self):
+    def test_brilliant_sacrifice_with_delayed_gain_is_still_accepted(self):
         fen = "3r3k/q7/8/8/8/p1N5/1P6/R6K w - - 0 1"
         best_line = [
             "c3d5",
