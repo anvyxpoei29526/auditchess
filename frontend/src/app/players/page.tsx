@@ -47,6 +47,8 @@ type PlayerIntelligence = {
     error_moves: number;
     error_rate_percent: number | null;
     best_or_good_rate_percent: number | null;
+    accuracy_percent: number | null;
+    accuracy_scored_moves: number;
     forced_loss_positions: number;
     average_centipawn_loss_pawns: number | null;
     centipawn_sample_size: number;
@@ -74,6 +76,7 @@ type PlayerIntelligence = {
     error_moves: number;
     error_rate_percent: number | null;
     best_or_good_rate_percent: number | null;
+    accuracy_percent: number | null;
     average_centipawn_loss_pawns: number | null;
   }[];
   learning_examples: {
@@ -104,7 +107,9 @@ type PlayerIntelligence = {
     quality_moves: number;
     error_moves: number;
     error_rate_percent: number | null;
+    accuracy_percent: number | null;
     rolling_error_rate_percent: number | null;
+    rolling_accuracy_percent: number | null;
     best_moves: number;
     good_moves: number;
     inaccuracies: number;
@@ -1162,7 +1167,7 @@ export default function PlayersPage() {
               </div>
             </section>
 
-            <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
               <MetricCard
                 label="Siegquote / Punkte"
                 value={formatPercent(report.results.score_percentage)}
@@ -1172,6 +1177,11 @@ export default function PlayersPage() {
                 label="Analysierte Spielerzüge"
                 value={report.move_quality.analyzed_moves}
                 description={`${report.move_quality.classified_moves} davon klassifiziert`}
+              />
+              <MetricCard
+                label="Accuracy"
+                value={formatPercent(report.move_quality.accuracy_percent)}
+                description={`Gewichtete Bewertung aus ${report.move_quality.accuracy_scored_moves} Zügen; Best, Good, Ungenauigkeiten und Fehler zählen abgestuft.`}
               />
               <MetricCard
                 label="Fehlerquote"
@@ -1362,7 +1372,13 @@ export default function PlayersPage() {
                           {phase.games_count} Partien
                         </span>
                       </div>
-                      <div className="mt-4 flex items-end justify-between gap-3">
+                      <div className="mt-4 grid grid-cols-2 gap-3">
+                        <div>
+                          <div className="text-xs text-slate-500">Accuracy</div>
+                          <div className="mt-1 text-2xl font-bold tabular-nums text-emerald-300">
+                            {formatPercent(phase.accuracy_percent)}
+                          </div>
+                        </div>
                         <div>
                           <div className="text-xs text-slate-500">Fehlerquote</div>
                           <div className="mt-1 text-2xl font-bold tabular-nums text-white">
@@ -2007,9 +2023,9 @@ export default function PlayersPage() {
                     Kritische Zugquote je Partie, zeitlich geordnet – links älter, rechts neuer.
                   </p>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
                   <div className="rounded-xl border border-slate-700 bg-slate-900/70 px-4 py-3">
-                    <div className="text-[11px] text-slate-500">Letzte Partie</div>
+                    <div className="text-[11px] text-slate-500">Letzte Partie · Fehlerquote</div>
                     <div className="mt-1 text-xl font-bold tabular-nums text-white">
                       {report.game_trend.length > 0
                         ? formatPercent(report.game_trend[report.game_trend.length - 1].error_rate_percent)
@@ -2017,10 +2033,26 @@ export default function PlayersPage() {
                     </div>
                   </div>
                   <div className="rounded-xl border border-slate-700 bg-slate-900/70 px-4 py-3">
-                    <div className="text-[11px] text-slate-500">Gewichteter Schnitt · letzte 5</div>
+                    <div className="text-[11px] text-slate-500">Schnitt · Fehlerquote · letzte 5</div>
                     <div className="mt-1 text-xl font-bold tabular-nums text-white">
                       {report.game_trend.length > 0
                         ? formatPercent(report.game_trend[report.game_trend.length - 1].rolling_error_rate_percent)
+                        : "–"}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-slate-700 bg-slate-900/70 px-4 py-3">
+                    <div className="text-[11px] text-slate-500">Letzte Partie · Accuracy</div>
+                    <div className="mt-1 text-xl font-bold tabular-nums text-white">
+                      {report.game_trend.length > 0
+                        ? formatPercent(report.game_trend[report.game_trend.length - 1].accuracy_percent)
+                        : "–"}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-slate-700 bg-slate-900/70 px-4 py-3">
+                    <div className="text-[11px] text-slate-500">Schnitt · Accuracy · letzte 5</div>
+                    <div className="mt-1 text-xl font-bold tabular-nums text-white">
+                      {report.game_trend.length > 0
+                        ? formatPercent(report.game_trend[report.game_trend.length - 1].rolling_accuracy_percent)
                         : "–"}
                     </div>
                   </div>
@@ -2077,16 +2109,17 @@ export default function PlayersPage() {
                       </span>
                     </div>
                     <div className="overflow-hidden rounded-2xl border border-slate-800">
-                      <div className="hidden grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_90px_130px] gap-3 bg-slate-900/80 px-4 py-2 text-[11px] uppercase tracking-wide text-slate-500 sm:grid">
+                      <div className="hidden grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_80px_110px_80px] gap-3 bg-slate-900/80 px-4 py-2 text-[11px] uppercase tracking-wide text-slate-500 sm:grid">
                         <span>Partie / Gegner</span>
                         <span>Datum · Farbe · Ergebnis</span>
                         <span className="text-right">Kritische Züge</span>
                         <span className="text-right">Fehlerquote</span>
+                        <span className="text-right">Accuracy</span>
                       </div>
                       {[...report.game_trend].slice(-5).reverse().map((game) => (
                         <div
                           key={game.game_id}
-                          className="grid gap-2 border-t border-slate-800 bg-[#0b1423] px-4 py-3 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_90px_130px] sm:items-center sm:gap-3"
+                          className="grid gap-2 border-t border-slate-800 bg-[#0b1423] px-4 py-3 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_80px_110px_80px] sm:items-center sm:gap-3"
                         >
                           <div className="min-w-0">
                             <div className="truncate text-sm font-medium text-slate-200">
@@ -2109,6 +2142,9 @@ export default function PlayersPage() {
                             <span className="w-14 text-right font-mono text-sm text-white">
                               {formatPercent(game.error_rate_percent)}
                             </span>
+                          </div>
+                          <div className="text-right font-mono text-sm text-emerald-300 sm:text-right">
+                            {formatPercent(game.accuracy_percent)}
                           </div>
                         </div>
                       ))}
