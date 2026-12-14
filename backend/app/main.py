@@ -2232,12 +2232,14 @@ def get_game(
     from app.services.move_explanations import build_move_explanation
 
     explanations_by_move = {}
-    positional_classes = {"book", "best", "excellent", "good", "great", "brilliant"}
+    explainable_classes = {
+        "book", "best", "excellent", "good", "great", "brilliant",
+        "inaccuracy", "mistake", "blunder",
+    }
     for move in moves:
         explanation = move.explanation
         if (
-            not explanation
-            and move.classification in positional_classes
+            move.classification in explainable_classes
             and move.fen_before
             and move.fen_after
             and move.uci
@@ -2253,7 +2255,18 @@ def get_game(
                 before_mate = -before_mate if before_mate is not None else None
                 after_mate = -after_mate if after_mate is not None else None
 
-            explanation = build_move_explanation(
+            opponent_pv = []
+            if move.opponent_pv_san:
+                pv_board = chess.Board(move.fen_after)
+                for token in move.opponent_pv_san.split():
+                    try:
+                        pv_move = pv_board.parse_san(token)
+                    except (ValueError, TypeError):
+                        break
+                    opponent_pv.append(pv_move)
+                    pv_board.push(pv_move)
+
+            rebuilt_explanation = build_move_explanation(
                 classification=move.classification,
                 before_fen=move.fen_before,
                 after_fen=move.fen_after,
@@ -2263,13 +2276,15 @@ def get_game(
                 played_move_san=move.san,
                 best_move_san=move.best_move_san,
                 opponent_best_move_san=move.opponent_best_move_san,
-                opponent_pv=None,
+                opponent_pv=opponent_pv,
                 opponent_pv_san=move.opponent_pv_san,
                 before_cp_for_mover=before_cp,
                 after_cp_for_mover=after_cp,
                 before_mate_for_mover=before_mate,
                 after_mate_for_mover=after_mate,
             )
+            if rebuilt_explanation:
+                explanation = rebuilt_explanation
         explanations_by_move[move.id] = explanation
 
     findings_by_move = {}
