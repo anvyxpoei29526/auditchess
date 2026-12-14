@@ -100,6 +100,7 @@ type PlayerIntelligence = {
     longest_thinking_moves: {
       game_id: number;
       date: string | null;
+      opponent: string;
       move_number: number;
       color: string;
       san: string;
@@ -1560,7 +1561,7 @@ export default function PlayersPage() {
                         {report.clock_analysis.longest_thinking_moves.slice(0, 4).map((move, index) => (
                           <div key={[move.game_id, move.move_number, index].join("-")} className="flex items-center justify-between gap-3 rounded-lg bg-[#0a1322] px-3 py-2 text-xs">
                             <span className="min-w-0 truncate text-slate-300">
-                              {move.move_number}{move.color === "white" ? "." : "..."} {move.san} · {phaseLabel(move.phase)}
+                              {move.move_number}{move.color === "white" ? "." : "..."} {move.san} · {phaseLabel(move.phase)}{move.opponent ? ` gegen ${move.opponent}` : ""}
                             </span>
                             <span className="shrink-0 font-semibold tabular-nums text-amber-200">
                               {formatDurationSeconds(move.seconds)}
