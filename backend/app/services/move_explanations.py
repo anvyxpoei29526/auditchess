@@ -558,6 +558,44 @@ def _build_best_alternative_reason(
         side_prefix = f"{move_number}." if mover_is_white else f"{move_number}..."
         reasons: list[str] = []
 
+        if best_piece.piece_type in {chess.KNIGHT, chess.BISHOP}:
+            home_squares = (
+                {chess.B1, chess.G1} if before.turn == chess.WHITE
+                else {chess.B8, chess.G8}
+            ) if best_piece.piece_type == chess.KNIGHT else (
+                {chess.C1, chess.F1} if before.turn == chess.WHITE
+                else {chess.C8, chess.F8}
+            )
+            if best.from_square in home_squares:
+                reasons.append(
+                    f"Der Zug entwickelt den {PIECE_NAMES[best_piece.piece_type]} "
+                    "aus seiner Ausgangsstellung und bringt ihn ins Spiel."
+                )
+
+        if best_piece.piece_type == chess.KING:
+            before_safety = _king_safety_profile(before, before.turn)
+            best_safety = _king_safety_profile(best_board, before.turn)
+            actual_safety = _king_safety_profile(actual_board, before.turn)
+            if before_safety and best_safety and actual_safety:
+                if (
+                    best_safety["shield_pawns"] > actual_safety["shield_pawns"]
+                    or best_safety["attacked_zone_squares"] < actual_safety["attacked_zone_squares"]
+                    or best_safety["enemy_attackers"] < actual_safety["enemy_attackers"]
+                ):
+                    reasons.append(
+                        f"Der König stünde nach {best_san} sicherer: "
+                        f"{best_safety['shield_pawns']} Bauern schützen ihn "
+                        f"statt {actual_safety['shield_pawns']} nach deinem Zug."
+                    )
+
+        if best_piece.piece_type == chess.ROOK:
+            best_file = _rook_file_status(best_board, before.turn, best.to_square)
+            if best_file:
+                reasons.append(
+                    f"Der Turm gelangt mit {best_san} auf eine {best_file} Linie "
+                    "und erhält dadurch freiere Wirkung."
+                )
+
         # Konkreter Angriff auf eine Figur, deren Rückzug die Engine empfiehlt.
         pressure = _build_piece_pressure_explanation(
             after_fen=best_board.fen(),
