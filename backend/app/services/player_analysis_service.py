@@ -1,5 +1,5 @@
 from collections import Counter, defaultdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import io
 import re
 import statistics
@@ -14,6 +14,39 @@ from app.services.move_accuracy import (
     weighted_accuracy,
     weighted_accuracy_from_counts,
 )
+
+
+def puzzle_review_interval_days(attempts: int, failed_attempts: int = 0) -> int:
+    """
+    Legt den Wiederholungsabstand anhand erfolgreich gelöster Versuche fest:
+    1, 2, 4, 8, 16, danach höchstens 30 Tage.
+    """
+    try:
+        successful_attempts = max(
+            1,
+            int(attempts or 0) - int(failed_attempts or 0),
+        )
+    except (TypeError, ValueError):
+        successful_attempts = 1
+    return min(30, 2 ** (successful_attempts - 1))
+
+
+def puzzle_review_is_due(
+    solved_at: datetime | None,
+    attempts: int,
+    failed_attempts: int = 0,
+    now: datetime | None = None,
+) -> bool:
+    """Prüft, ob eine gelöste Aufgabe nach ihrem letzten Erfolg wieder fällig ist."""
+    if solved_at is None:
+        return True
+    reference_time = now or datetime.now(timezone.utc)
+    if solved_at.tzinfo is None:
+        solved_at = solved_at.replace(tzinfo=timezone.utc)
+    if reference_time.tzinfo is None:
+        reference_time = reference_time.replace(tzinfo=timezone.utc)
+    interval = puzzle_review_interval_days(attempts, failed_attempts)
+    return reference_time >= solved_at + timedelta(days=interval)
 
 
 CLASSIFICATIONS = [
