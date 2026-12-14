@@ -40,7 +40,7 @@ class MoveExplanationTests(unittest.TestCase):
         self.assertIn("Turm", explanation)
         self.assertIn("h1", explanation)
         self.assertIn("Rxh1", explanation)
-        self.assertIn("Bessere Möglichkeit", explanation)
+        self.assertIn("Stockfish bevorzugt 18. Rh2", explanation)
         self.assertIn("von etwa +0,0 auf -3,0 Bauern", explanation)
 
 
