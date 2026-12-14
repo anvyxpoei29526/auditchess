@@ -375,13 +375,13 @@ function MetricCard({
   description?: string;
 }) {
   return (
-    <div className="rounded-2xl border border-slate-800 bg-[#111b2b] p-5">
-      <div className="text-sm text-slate-400">{label}</div>
-      <div className="mt-2 text-3xl font-bold tracking-tight text-white">
+    <div className="min-w-0 rounded-2xl border border-slate-800 bg-[#111b2b] p-4">
+      <div className="truncate text-xs text-slate-400">{label}</div>
+      <div className="mt-1 text-2xl font-bold tracking-tight text-white">
         {value}
       </div>
       {description && (
-        <div className="mt-2 text-xs text-slate-500">
+        <div className="mt-1 line-clamp-2 text-xs leading-4 text-slate-500">
           {description}
         </div>
       )}
@@ -1051,7 +1051,7 @@ export default function PlayersPage() {
         </div>
       </header>
 
-      <div className="mx-auto max-w-[1320px] space-y-6 px-6 py-8">
+      <div className="mx-auto max-w-[1320px] space-y-4 px-4 py-6 sm:px-6 sm:py-8">
         <section className="rounded-2xl border border-slate-800 bg-[#111b2b] p-6">
           <h2 className="text-lg font-semibold">
             Spieler finden
@@ -1254,7 +1254,7 @@ export default function PlayersPage() {
               />
             </section>
 
-            <section className="grid gap-4 xl:grid-cols-2">
+            <section className="grid items-start gap-4 xl:grid-cols-2">
               <div className="rounded-3xl border border-slate-800/90 bg-[#111b2b] p-6 shadow-xl shadow-black/20">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
@@ -1306,12 +1306,17 @@ export default function PlayersPage() {
                           <span>{weakness.evidence_count} belegte Fälle</span>
                           <span>{formatPercent(weakness.error_rate_percent)} der auswertbaren Züge</span>
                         </div>
-                        <p className="mt-3 text-sm leading-5 text-slate-300">
+                        <p className="mt-2 line-clamp-2 text-xs leading-5 text-slate-300">
                           {weakness.summary}
                         </p>
-                        <p className="mt-2 border-l-2 border-emerald-800 pl-3 text-xs leading-5 text-emerald-200/80">
-                          {weakness.recommendation}
-                        </p>
+                        <details className="mt-2 rounded-lg border border-slate-800 bg-slate-950/30 px-3 py-2">
+                          <summary className="cursor-pointer text-xs font-medium text-emerald-200/80 hover:text-emerald-200">
+                            Empfehlung anzeigen
+                          </summary>
+                          <p className="mt-2 border-l-2 border-emerald-800 pl-3 text-xs leading-5 text-emerald-200/80">
+                            {weakness.recommendation}
+                          </p>
+                        </details>
                       </article>
                     ))}
                   </div>
@@ -1343,7 +1348,7 @@ export default function PlayersPage() {
                   <div className="mt-1 text-lg font-semibold text-white">
                     {report.training_plan.focus}
                   </div>
-                  <p className="mt-2 text-sm leading-5 text-slate-300">
+                  <p className="mt-2 line-clamp-2 text-xs leading-5 text-slate-300">
                     {report.training_plan.focus_detail}
                   </p>
                 </div>
@@ -1358,7 +1363,7 @@ export default function PlayersPage() {
                           <span className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-800 text-xs font-semibold text-slate-300">
                             {index + 1}
                           </span>
-                          <h4 className="text-sm font-semibold text-slate-100">
+                          <h4 className="min-w-0 truncate text-sm font-semibold text-slate-100">
                             {task.title}
                           </h4>
                         </div>
@@ -1369,9 +1374,14 @@ export default function PlayersPage() {
                       <div className="mt-2 pl-8 text-xs text-emerald-200">
                         {task.target} · etwa {task.minutes} Minuten
                       </div>
-                      <p className="mt-2 pl-8 text-xs leading-5 text-slate-400">
-                        {task.description}
-                      </p>
+                      <details className="mt-2 pl-8">
+                        <summary className="cursor-pointer text-[11px] text-slate-500 hover:text-slate-300">
+                          Einzelheiten anzeigen
+                        </summary>
+                        <p className="mt-1 text-xs leading-5 text-slate-400">
+                          {task.description}
+                        </p>
+                      </details>
                     </div>
                   ))}
                 </div>
@@ -1474,15 +1484,12 @@ export default function PlayersPage() {
                   );
                 })}
               </div>
-              <p className="mt-4 text-xs leading-5 text-slate-500">
-                Einordnung nach Stellungsmaterial und Zugnummer: Eröffnung bis einschließlich Zug 12,
-                sofern nicht bereits stark vereinfacht; Endspiel bei sehr wenig Material oder nach
-                Damentausch und deutlicher Materialreduktion. Ein früher Damentausch allein genügt
-                ausdrücklich nicht.
+              <p className="mt-3 text-[11px] text-slate-600">
+                Spielphasen werden anhand von Zugnummer und Material eingeordnet.
               </p>
             </section>
 
-            <section className="grid gap-6 xl:grid-cols-2">
+            <section className="grid items-start gap-4 xl:grid-cols-2">
               <div className="rounded-3xl border border-slate-800/90 bg-[#111b2b] p-6">
                 <div className="text-xs font-semibold tracking-[0.18em] text-sky-300">
                   ERÖFFNUNGS-REPERTOIRE
@@ -1490,15 +1497,15 @@ export default function PlayersPage() {
                 <h3 className="mt-2 text-xl font-semibold text-white">
                   Deine Eröffnungen mit Weiß und Schwarz
                 </h3>
-                <p className="mt-1 text-sm leading-6 text-slate-400">
-                  Ergebnisse, Accuracy und Fehlerquote aus den tatsächlich importierten Eröffnungsangaben.
+                <p className="mt-1 text-xs leading-5 text-slate-400">
+                  Ergebnisse und Zugqualität nach Eröffnung.
                 </p>
                 {report.opening_repertoire.length === 0 ? (
                   <p className="mt-5 rounded-xl border border-dashed border-slate-700 p-4 text-sm text-slate-500">
                     Für Deine Partien sind noch keine ECO- oder Eröffnungsnamen hinterlegt.
                   </p>
                 ) : (
-                  <div className="mt-4 space-y-2">
+                  <div className="mt-4 max-h-[28rem] space-y-2 overflow-y-auto pr-1">
                     {report.opening_repertoire.map((opening) => (
                       <div
                         key={[opening.eco ?? "ohne-eco", opening.opening, opening.color].join("-")}
@@ -1592,8 +1599,8 @@ export default function PlayersPage() {
                     {report.clock_analysis.note}
                   </p>
                 )}
-                <p className="mt-4 text-[11px] leading-5 text-slate-500">
-                  Ohne gespeicherte [%clk]-Kommentare und eine einfache Zeitkontrolle läßt sich die Bedenkzeit nicht zuverlässig rekonstruieren.
+                <p className="mt-3 text-[11px] text-slate-600">
+                  Fehlende Uhrdaten werden nicht geschätzt.
                 </p>
               </div>
             </section>
@@ -2355,23 +2362,11 @@ export default function PlayersPage() {
                 </>
               )}
 
-              <p className="mt-4 text-xs leading-5 text-slate-500">
-                Der gleitende Wert fasst bis zu fünf Partien zusammen und gewichtet nach der Zahl
-                auswertbarer Spielerzüge. Dadurch verzerrt eine sehr kurze Partie den Verlauf weniger.
-                Buchzüge und nicht klassifizierte Stellungen sind ausgenommen.
+              <p className="mt-3 text-[11px] text-slate-600">
+                Der Fünf-Partien-Schnitt ist nach auswertbaren Spielerzügen gewichtet.
               </p>
             </section>
 
-            <section className="rounded-2xl border border-slate-800 bg-[#111b2b] p-6">
-              <h3 className="text-sm font-semibold text-slate-300">
-                Hinweise zur Auswertung
-              </h3>
-              <ul className="mt-3 space-y-2 text-xs leading-5 text-slate-500">
-                {report.notes.map((note, index) => (
-                  <li key={index}>– {note}</li>
-                ))}
-              </ul>
-            </section>
           </>
         )}
       </div>
