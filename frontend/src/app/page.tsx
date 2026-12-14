@@ -383,6 +383,22 @@ function classifyLocalAnalysisMove(
 ): string | null {
   if (!context) return null;
 
+  // Auch die interaktive Brettanalyse muß ein tatsächlich mattsetzendes
+  // Manöver vor Material- und Mattchance-Heuristiken erkennen.
+  try {
+    const board = new Chess(context.beforeFen);
+    const played = board.move({
+      from: context.uci.slice(0, 2) as Square,
+      to: context.uci.slice(2, 4) as Square,
+      ...(context.uci.length > 4
+        ? { promotion: context.uci[4] as "q" | "r" | "b" | "n" }
+        : {}),
+    });
+    if (played && board.isCheckmate()) return "best";
+  } catch {
+    // Die übrige Einordnung bleibt auch bei unvollständigem Zugkontext möglich.
+  }
+
   if (context.bestMoveUci && context.uci === context.bestMoveUci) {
     return "best";
   }
