@@ -310,6 +310,7 @@ def _build_exchange_structure_explanation(
             or board.piece_at(recapture.to_square) is None
         ):
             return None
+        board.push(recapture)
 
         initial = _pawn_structure_profile(before, mover)
         final = _pawn_structure_profile(board, mover)
