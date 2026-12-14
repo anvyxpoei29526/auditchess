@@ -461,21 +461,31 @@ def _is_brilliant_sacrifice(
         or played_move != best_move
         or loss_cp > 25
         or best_move_gap_cp is None
-        or best_move_gap_cp < 300
+        or best_move_gap_cp < 200
     ):
         return False
 
-    if before_cp_for_mover is None or after_cp_for_mover is None:
+    if before_cp_for_mover is None:
+        return False
+    if after_cp_for_mover is None and not (
+        after_mate_for_mover is not None and after_mate_for_mover > 0
+    ):
         return False
 
     # Der Zug muß in einer ungefähr ausgeglichenen Stellung erfolgen
     # und die Engine-Bewertung trotz des Opfers bewahren.
-    if abs(before_cp_for_mover) > 200 or after_cp_for_mover < -100:
+    if (
+        abs(before_cp_for_mover) > 250
+        or (
+            after_cp_for_mover is not None
+            and after_cp_for_mover < -100
+        )
+    ):
         return False
 
     best_line = list(before_info.get("pv") or [])
     if (
-        len(best_line) < 10
+        len(best_line) < 4
         or best_line[0].uci() != played_move
     ):
         return False
@@ -503,7 +513,7 @@ def _is_brilliant_sacrifice(
         target_square = move.to_square
         board.push(move)
         pv_after_move = list(after_info.get("pv") or [])
-        if len(pv_after_move) < 4:
+        if len(pv_after_move) < 2:
             return False
 
         captured_sacrifice = False
@@ -525,25 +535,19 @@ def _is_brilliant_sacrifice(
             board.push(reply)
             applied_plies += 1
 
-        if not captured_sacrifice or applied_plies < 9:
+        if not captured_sacrifice:
             return False
 
-        # Der Preis des Opfers muß durch einen erst nach mindestens fünf
-        # vollen Zügen belegbaren Materialgewinn oder ein erzwungenes Matt
-        # gerechtfertigt sein.
-        delayed_gain = _has_delayed_material_gain(
-            before_fen,
-            best_line,
-            minimum_plies=10,
-            minimum_gain_cp=100,
-            max_plies=16,
-        )
-        delayed_mate = (
+        # Der Materialnachteil des Opfers muß durch die Engine-Bewertung
+        # bereits nach der besten gegnerischen Antwort ausgeglichen sein.
+        # Ein nachgewiesenes Matt genügt ebenfalls als Kompensation.
+        return (
+            after_cp_for_mover is not None
+            and after_cp_for_mover >= -100
+        ) or (
             after_mate_for_mover is not None
             and after_mate_for_mover > 0
-            and len(pv_after_move) >= 9
         )
-        return delayed_gain or delayed_mate
 
     except (ValueError, TypeError):
         return False
@@ -568,7 +572,7 @@ def _is_great_move(
     if (
         played_move != best_move
         or best_move_gap_cp is None
-        or best_move_gap_cp < 300
+        or best_move_gap_cp < 150
         or before_cp_for_mover is None
         or not before_fen
     ):
@@ -596,7 +600,7 @@ def _is_great_move(
     try:
         board = chess.Board(before_fen)
         move = chess.Move.from_uci(played_move)
-        if move not in board.legal_moves or board.is_check():
+        if move not in board.legal_moves:
             return False
 
         # Eine ruhige, deutlich beste Entscheidung in einer Stellung mit
@@ -608,20 +612,33 @@ def _is_great_move(
             and not board.gives_check(move)
             and move.promotion is None
         ):
-            return board.legal_moves.count() >= 12
+            return board.legal_moves.count() >= 8
 
         best_line = (
             list(before_info.get("pv") or [])
             if isinstance(before_info, dict)
             else []
         )
-        return _has_delayed_material_gain(
-            before_fen,
-            best_line,
-            minimum_plies=10,
-            minimum_gain_cp=100,
-            max_plies=16,
+        return (
+            len(best_line) >= 3
+            and best_line[0].uci() == played_move
+            and board.legal_moves.count() >= 5
         )
+    except (ValueError, TypeError):
+        return False
+
+
+def _is_checkmating_move(before_fen: str | None, played_move: str) -> bool:
+    """Prüft die tatsächliche Stellung nach dem gespielten Zug auf Schachmatt."""
+    if not before_fen:
+        return False
+    try:
+        board = chess.Board(before_fen)
+        move = chess.Move.from_uci(played_move)
+        if move not in board.legal_moves:
+            return False
+        board.push(move)
+        return board.is_checkmate()
     except (ValueError, TypeError):
         return False
 
@@ -653,6 +670,12 @@ def classify_move(
     Inaccuracy, Mistake, Blunder, Miss sowie die bestehenden
     Matt-Sonderfälle.
     """
+
+    # Ein tatsächlich mattsetzender Zug ist niemals eine verpasste Chance.
+    # Die Brettstellung ist hier zuverlässiger als ein Engine-Wert auf einer
+    # bereits beendeten Stellung.
+    if _is_checkmating_move(before_fen, played_move):
+        return "best"
 
     # 1. Eröffnungstheorie hat Vorrang.
     if before_fen and is_book_move(
