@@ -17,6 +17,10 @@ DEFAULT_OPENING_DIR = (
     Path(__file__).resolve().parents[2] / "data" / "openings"
 )
 
+# Book-Erkennung endet nach dem vierten vollständigen Zugpaar.
+# Ab Zug 5 werden auch bekannte Buchstellungen nicht mehr als "book" gewertet.
+MAX_BOOK_FULLMOVE_NUMBER = 4
+
 
 @lru_cache(maxsize=8)
 def _opening_positions(directory: str) -> frozenset[int]:
@@ -87,11 +91,19 @@ def is_book_move(
     move_uci: str,
     book_dir: str | Path | None = None,
 ) -> bool:
-    """Prüft, ob der Zug in einer bekannten Eröffnungsstellung endet."""
+    """
+    Prüft, ob der Zug früh in der Partie in einer bekannten
+    Eröffnungsstellung endet. Nach vier vollständigen Zugpaaren
+    gilt kein Zug mehr als Buchzug, auch wenn die Stellung in der
+    Eröffnungsdatenbank vorkommt.
+    """
     folder = Path(book_dir) if book_dir is not None else DEFAULT_OPENING_DIR
 
     try:
         board = chess.Board(before_fen)
+        if board.fullmove_number > MAX_BOOK_FULLMOVE_NUMBER:
+            return False
+
         move = chess.Move.from_uci(move_uci)
 
         if move not in board.legal_moves:
