@@ -2488,7 +2488,11 @@ def get_player_puzzles(
             status_code=400,
             detail="Die Spielphase muß opening, middlegame oder endgame sein.",
         )
-    from app.services.player_analysis_service import classify_game_phase
+    from app.services.player_analysis_service import (
+        classify_game_phase,
+        puzzle_review_interval_days,
+        puzzle_review_is_due,
+    )
 
     error_types = ("blunder", "missed_mate", "miss", "mistake", "inaccuracy")
     candidates = (
@@ -2560,9 +2564,36 @@ def get_player_puzzles(
         item.move_analysis_id: item for item in progress_rows
     }
 
-    player_candidates.sort(
+    now = datetime.now(timezone.utc)
+    review_candidates = []
+    for move, game, board, move_priority, move_phase in player_candidates:
+        progress = progress_by_move.get(move.id)
+        is_solved = bool(progress and progress.solved)
+        review_due = (
+            not is_solved
+            or puzzle_review_is_due(
+                progress.solved_at if progress else None,
+                progress.attempts if progress else 0,
+                progress.failed_attempts if progress else 0,
+                now=now,
+            )
+        )
+        if review_due:
+            review_candidates.append((
+                move,
+                game,
+                board,
+                move_priority,
+                move_phase,
+                progress,
+                is_solved,
+            ))
+
+    # Erst ungelöste Aufgaben, danach fällige Wiederholungen.
+    # Innerhalb derselben Gruppe haben schwerere Fehler Vorrang.
+    review_candidates.sort(
         key=lambda item: (
-            bool(progress_by_move.get(item[0].id) and progress_by_move[item[0].id].solved),
+            item[6],
             item[3],
             -(item[0].evaluation_loss_cp or 0),
             -(item[1].created_at.timestamp() if item[1].created_at else 0),
@@ -2573,9 +2604,18 @@ def get_player_puzzles(
     total_count = len(player_candidates)
     puzzles = []
 
-    for move, game, board, _priority, move_phase in player_candidates[:limit]:
-        progress = progress_by_move.get(move.id)
+    for (
+        move,
+        game,
+        board,
+        _priority,
+        move_phase,
+        progress,
+        is_solved,
+    ) in review_candidates[:limit]:
         opponent = game.black if move.color == "white" else game.white
+        attempts = progress.attempts if progress else 0
+        failed_attempts = progress.failed_attempts if progress else 0
         puzzles.append({
             "id": move.id,
             "game_id": game.id,
@@ -2588,16 +2628,21 @@ def get_player_puzzles(
             "phase": move_phase,
             "date": game.game_date,
             "opponent": opponent,
-            "attempts": progress.attempts if progress else 0,
-            "failed_attempts": progress.failed_attempts if progress else 0,
-            "solved": bool(progress and progress.solved),
+            "attempts": attempts,
+            "failed_attempts": failed_attempts,
+            "solved": is_solved,
+            "review_due": True,
+            "review_interval_days": (
+                puzzle_review_interval_days(attempts, failed_attempts)
+                if is_solved else 1
+            ),
         })
 
     return {
         "player": player_name,
         "total": total_count,
         "solved": solved_count,
-        "remaining": max(0, total_count - solved_count),
+        "remaining": len(review_candidates),
         "puzzles": puzzles,
     }
 
@@ -2769,9 +2814,12 @@ def attempt_player_puzzle(
     progress.last_attempt_at = now
     if correct:
         progress.solved = True
-        if progress.solved_at is None:
-            progress.solved_at = now
+        # Jeder richtige Wiederholungsversuch setzt den nächsten Termin neu.
+        progress.solved_at = now
     else:
+        # Eine verfehlte Wiederholung setzt die Aufgabe zurück auf ungelöst.
+        progress.solved = False
+        progress.solved_at = None
         progress.failed_attempts += 1
 
     db.commit()
@@ -2790,6 +2838,10 @@ def attempt_player_puzzle(
         "attempts": progress.attempts,
         "failed_attempts": progress.failed_attempts,
         "solved": progress.solved,
+        "review_interval_days": (
+            puzzle_review_interval_days(progress.attempts, progress.failed_attempts)
+            if correct else 1
+        ),
     }
     if correct:
         response.update({
