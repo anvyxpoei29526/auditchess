@@ -83,6 +83,44 @@ type Game = {
   black_accuracy?: number | null;
 };
 
+type GameListFilter =
+  | "recent"
+  | "best"
+  | "worst"
+  | "white_wins"
+  | "black_wins"
+  | "draws"
+  | "unfinished";
+
+function gameQualityScore(game: Game): number | null {
+  const whiteAccuracy =
+    typeof game.white_accuracy === "number" && Number.isFinite(game.white_accuracy)
+      ? game.white_accuracy
+      : null;
+  const blackAccuracy =
+    typeof game.black_accuracy === "number" && Number.isFinite(game.black_accuracy)
+      ? game.black_accuracy
+      : null;
+
+  // Bei Chess.com-Partien wird die Accuracy des importierten Spielers
+  // verwendet. Bei gewöhnlichen PGN-Importen dient der Mittelwert beider
+  // Seiten als neutrale Näherung für die Partiequalität.
+  const trackedPlayer = (game.source_username ?? "").trim().toLowerCase();
+  if (trackedPlayer && trackedPlayer === game.white.trim().toLowerCase()) {
+    return whiteAccuracy;
+  }
+  if (trackedPlayer && trackedPlayer === game.black.trim().toLowerCase()) {
+    return blackAccuracy;
+  }
+
+  const availableScores = [whiteAccuracy, blackAccuracy].filter(
+    (score): score is number => score !== null
+  );
+  if (availableScores.length === 0) return null;
+  return availableScores.reduce((total, score) => total + score, 0) /
+    availableScores.length;
+}
+
 type TacticalFinding = {
   id: number;
   motif: string;
@@ -826,6 +864,8 @@ export default function Home() {
   const [games, setGames] = useState<Game[]>([]);
   const [visibleGamesCount, setVisibleGamesCount] = useState(10);
   const [gameNameFilter, setGameNameFilter] = useState("");
+  const [gameListFilter, setGameListFilter] =
+    useState<GameListFilter>("recent");
   const [gameFilterLoading, setGameFilterLoading] = useState(false);
   const [showImportTools, setShowImportTools] = useState(false);
   const [selectedGameId, setSelectedGameId] = useState<number | null>(null);
@@ -894,12 +934,39 @@ export default function Home() {
   const gameFilterInitialEffectRef = useRef(true);
 
   const normalizedGameNameFilter = gameNameFilter.trim().toLowerCase();
-  const filteredGames = games.filter((game) => {
+  const nameFilteredGames = games.filter((game) => {
     if (!normalizedGameNameFilter) return true;
     return [game.white, game.black, game.source_username ?? ""].some((name) =>
       name.toLowerCase().includes(normalizedGameNameFilter)
     );
   });
+  const resultFilteredGames = nameFilteredGames.filter((game) => {
+    switch (gameListFilter) {
+      case "white_wins":
+        return game.result === "1-0";
+      case "black_wins":
+        return game.result === "0-1";
+      case "draws":
+        return game.result === "1/2-1/2";
+      case "unfinished":
+        return game.status !== "completed";
+      default:
+        return true;
+    }
+  });
+  const filteredGames = [...resultFilteredGames];
+  if (gameListFilter === "best" || gameListFilter === "worst") {
+    filteredGames.sort((left, right) => {
+      const leftScore = gameQualityScore(left);
+      const rightScore = gameQualityScore(right);
+      if (leftScore === null && rightScore === null) return 0;
+      if (leftScore === null) return 1;
+      if (rightScore === null) return -1;
+      return gameListFilter === "best"
+        ? rightScore - leftScore
+        : leftScore - rightScore;
+    });
+  }
 
   const resetBoardAnalysis = useCallback(() => {
     setAnalysisFen(null);
@@ -2289,6 +2356,37 @@ export default function Home() {
                 </p>
               </div>
 
+              <div className="mt-3">
+                <label
+                  htmlFor="game-list-filter"
+                  className="mb-1 block text-xs font-medium text-slate-400"
+                >
+                  Partien sortieren und filtern
+                </label>
+                <select
+                  id="game-list-filter"
+                  value={gameListFilter}
+                  onChange={(event) => {
+                    setGameListFilter(event.target.value as GameListFilter);
+                    setVisibleGamesCount(10);
+                  }}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none transition focus:border-emerald-500"
+                >
+                  <option value="recent">Neueste zuerst · alle Partien</option>
+                  <option value="best">Beste Partien · höchste Accuracy</option>
+                  <option value="worst">Schwächste Partien · niedrigste Accuracy</option>
+                  <option value="white_wins">Nur Siege von Weiß</option>
+                  <option value="black_wins">Nur Siege von Schwarz</option>
+                  <option value="draws">Nur Remis</option>
+                  <option value="unfinished">Noch nicht vollständig analysiert</option>
+                </select>
+                {(gameListFilter === "best" || gameListFilter === "worst") && (
+                  <p className="mt-1 text-[10px] leading-4 text-slate-500">
+                    Bei Chess.com-Partien zählt Deine Accuracy; bei PGN-Importen der Mittelwert beider Seiten.
+                  </p>
+                )}
+              </div>
+
               <div className="mt-4 space-y-2">
 
                 {loading && (
@@ -2301,7 +2399,9 @@ export default function Home() {
                   <p className="text-sm text-slate-500">
                     {normalizedGameNameFilter
                       ? `Keine Partien für „${gameNameFilter.trim()}“ gefunden.`
-                      : "Noch keine Partien importiert."}
+                      : gameListFilter !== "recent"
+                        ? "Keine Partien entsprechen diesem Filter."
+                        : "Noch keine Partien importiert."}
                   </p>
                 )}
 
