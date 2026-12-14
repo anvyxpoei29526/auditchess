@@ -748,13 +748,7 @@ def build_move_explanation(
                 return f"Stockfish bevorzugt {best_move_san}. {positional}"
             return positional
         if classification in {"book", "best", "excellent", "good", "great", "brilliant"}:
-            if positional:
-                return positional
-            return (
-                "Stockfish bewertet diesen Zug als "
-                f"{classification}. Einen einzelnen strategischen Grund "
-                "kann man aus der berechneten Stellung nicht sicher ableiten."
-            )
+            return positional
         return positional
 
     if positional:
