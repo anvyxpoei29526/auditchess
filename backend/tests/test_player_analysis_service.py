@@ -14,6 +14,8 @@ from app.services.player_analysis_service import (
     extract_game_clock_samples,
     _clock_text_to_seconds,
     _simple_time_control,
+    puzzle_review_interval_days,
+    puzzle_review_is_due,
 )
 
 
@@ -163,6 +165,39 @@ class PlayerWeaknessReportTests(unittest.TestCase):
         self.assertEqual(plan["weekly_puzzle_target"], 15)
 
 
+
+
+class PuzzleSpacedRepetitionTests(unittest.TestCase):
+    def test_review_intervals_grow_and_cap_at_thirty_days(self):
+        self.assertEqual(puzzle_review_interval_days(1), 1)
+        self.assertEqual(puzzle_review_interval_days(2), 2)
+        self.assertEqual(puzzle_review_interval_days(3), 4)
+        self.assertEqual(puzzle_review_interval_days(4), 8)
+        self.assertEqual(puzzle_review_interval_days(5), 16)
+        self.assertEqual(puzzle_review_interval_days(6), 30)
+        self.assertEqual(puzzle_review_interval_days(20), 30)
+
+    def test_failed_attempts_reduce_the_success_streak_interval(self):
+        self.assertEqual(puzzle_review_interval_days(5, 3), 1)
+        self.assertEqual(puzzle_review_interval_days(5, 2), 2)
+
+    def test_unscheduled_puzzle_is_due_immediately(self):
+        self.assertTrue(puzzle_review_is_due(None, attempts=0, now=datetime(2026, 12, 14, tzinfo=timezone.utc)))
+
+    def test_review_is_not_due_before_its_interval(self):
+        solved_at = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+        now = datetime(2026, 12, 11, 11, 59, tzinfo=timezone.utc)
+        self.assertFalse(puzzle_review_is_due(solved_at, attempts=2, now=now))
+
+    def test_review_becomes_due_after_its_interval(self):
+        solved_at = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+        now = datetime(2026, 12, 12, 12, tzinfo=timezone.utc)
+        self.assertTrue(puzzle_review_is_due(solved_at, attempts=2, now=now))
+
+    def test_naive_solved_timestamp_is_treated_as_utc(self):
+        solved_at = datetime(2026, 12, 10, 12)
+        now = datetime(2026, 12, 11, 12, tzinfo=timezone.utc)
+        self.assertTrue(puzzle_review_is_due(solved_at, attempts=1, now=now))
 
 
 class OpeningAndClockAnalysisTests(unittest.TestCase):
