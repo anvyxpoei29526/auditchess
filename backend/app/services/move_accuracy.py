@@ -8,14 +8,14 @@ from collections.abc import Iterable
 # gehen nicht in den Nenner ein.
 CLASSIFICATION_ACCURACY_WEIGHTS: dict[str, float] = {
     "brilliant": 100.0,
-    "great": 98.0,
-    "best": 96.0,
-    "excellent": 92.0,
-    "good": 85.0,
-    "inaccuracy": 65.0,
-    "mistake": 40.0,
-    "miss": 45.0,
-    "missed_mate": 20.0,
+    "great": 96.0,
+    "best": 92.0,
+    "excellent": 86.0,
+    "good": 78.0,
+    "inaccuracy": 45.0,
+    "mistake": 20.0,
+    "miss": 15.0,
+    "missed_mate": 5.0,
     "blunder": 0.0,
 }
 
