@@ -910,62 +910,6 @@ def build_move_explanation(
             opponent_pv=opponent_pv,
         )
 
-    if classification == "missed_mate":
-        side_prefix = f"{move_number}." if mover_is_white else f"{move_number}..."
-        if best_move_san and best_move_san != played_move_san:
-            return (
-                f"Du hast mit {side_prefix} {played_move_san} eine forcierte "
-                f"Mattchance ausgelassen. Stockfish bevorzugt {side_prefix} "
-                f"{best_move_san}, denn dieser Zug hält die Mattdrohung aufrecht."
-            )
-        return (
-            f"Mit {side_prefix} {played_move_san} gibst du eine zuvor vorhandene "
-            "forcierte Mattchance aus der Hand."
-        )
-
-    positional = _build_positional_explanation(
-        before_fen=before_fen,
-        after_fen=after_fen,
-        move_number=move_number,
-        mover_is_white=mover_is_white,
-        played_move_uci=played_move_uci,
-        played_move_san=played_move_san,
-        opponent_pv=opponent_pv,
-    )
-def build_move_explanation(
-    *,
-    classification: str,
-    before_fen: str,
-    after_fen: str,
-    move_number: int,
-    mover_is_white: bool,
-    played_move_uci: str,
-    played_move_san: str,
-    best_move_san: str | None,
-    opponent_best_move_san: str | None,
-    opponent_pv: list[chess.Move] | None,
-    opponent_pv_san: str | None,
-    before_cp_for_mover: int | None,
-    after_cp_for_mover: int | None,
-    before_mate_for_mover: int | None,
-    after_mate_for_mover: int | None,
-    best_pv: list[chess.Move] | None = None,
-    best_pv_san: str | None = None,
-) -> str | None:
-    """Erstellt eine belegbare Erklärung für Fehler, Patzer und verpasste Chancen."""
-    if classification == "miss":
-        return _build_miss_explanation(
-            before_fen=before_fen,
-            move_number=move_number,
-            mover_is_white=mover_is_white,
-            played_move_uci=played_move_uci,
-            played_move_san=played_move_san,
-            best_move_san=best_move_san,
-            best_pv=best_pv,
-            best_pv_san=best_pv_san,
-            opponent_pv=opponent_pv,
-        )
-
     positional = _build_positional_explanation(
         before_fen=before_fen,
         after_fen=after_fen,
