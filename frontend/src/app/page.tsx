@@ -1523,7 +1523,11 @@ export default function Home() {
   const boardAnnotationArrows: BoardAnnotationArrow[] = [];
   if (analysisFen === null && selectedMove) {
     const seenArrows = new Set<string>();
-    const addBoardArrow = (from: string | null | undefined, to: string | null | undefined, kind: "reply" | "attack") => {
+    const addBoardArrow = (
+      from: string | null | undefined,
+      to: string | null | undefined,
+      kind: "reply" | "attack"
+    ) => {
       if (!isBoardSquare(from) || !isBoardSquare(to) || from === to) return;
       const key = [from, to, kind].join("-");
       if (seenArrows.has(key)) return;
@@ -1531,35 +1535,109 @@ export default function Home() {
       boardAnnotationArrows.push({ from, to, kind, key });
     };
 
-    const showOpponentReply = [
+    const allowedMotifs = new Set([
+      "fork_candidate",
+      "skewer_candidate",
+      "absolute_pin",
+    ]);
+    const visibleFindings = (selectedMove.tactical_findings ?? []).filter(
+      (finding) =>
+        allowedMotifs.has(finding.motif)
+        && !["refuted", "superseded"].includes(finding.confidence)
+    );
+    const poorMove = [
       "inaccuracy", "mistake", "blunder", "miss", "missed_mate",
     ].includes(selectedMove.classification);
-    if (showOpponentReply) {
-      let replyFrom = selectedMove.opponent_best_move_uci?.slice(0, 2) ?? null;
-      let replyTo = selectedMove.opponent_best_move_uci?.slice(2, 4) ?? null;
 
-      if ((!isBoardSquare(replyFrom) || !isBoardSquare(replyTo)) && selectedMove.opponent_best_move_san) {
-        try {
-          const replyBoard = new Chess(selectedMove.fen_after);
-          const parsedReply = replyBoard.move(selectedMove.opponent_best_move_san);
-          replyFrom = parsedReply?.from ?? null;
-          replyTo = parsedReply?.to ?? null;
-        } catch {
-          replyFrom = null;
-          replyTo = null;
+    // Die beste Antwort wird zuerst ermittelt und als erster Pfeil gezeichnet.
+    // Angriffspfeile beziehen sich auf die Stellung NACH diesem Antwortzug.
+    let replyFrom = selectedMove.opponent_best_move_uci?.slice(0, 2) ?? null;
+    let replyTo = selectedMove.opponent_best_move_uci?.slice(2, 4) ?? null;
+    let replyBoard: Chess | null = null;
+    let replyColor: "w" | "b" | null = null;
+
+    try {
+      const candidateBoard = new Chess(selectedMove.fen_after);
+      replyColor = candidateBoard.turn();
+
+      if (isBoardSquare(replyFrom) && isBoardSquare(replyTo)) {
+        const promotion = selectedMove.opponent_best_move_uci?.slice(4, 5);
+        const playedReply = candidateBoard.move({
+          from: replyFrom,
+          to: replyTo,
+          ...(promotion ? { promotion: promotion as "q" | "r" | "b" | "n" } : {}),
+        });
+        if (playedReply) {
+          replyFrom = playedReply.from;
+          replyTo = playedReply.to;
+          replyBoard = candidateBoard;
         }
       }
 
+      if (!replyBoard && selectedMove.opponent_best_move_san) {
+        const sanBoard = new Chess(selectedMove.fen_after);
+        const parsedReply = sanBoard.move(selectedMove.opponent_best_move_san);
+        if (parsedReply) {
+          replyFrom = parsedReply.from;
+          replyTo = parsedReply.to;
+          replyColor = sanBoard.turn() === "w" ? "b" : "w";
+          replyBoard = sanBoard;
+        }
+      }
+    } catch {
+      replyBoard = null;
+      replyColor = null;
+      replyFrom = null;
+      replyTo = null;
+    }
+
+    // Bei Fehlern immer den Antwortzug zeigen. Bei Motiven ebenfalls,
+    // damit der Betrachter zuerst den auslösenden Zug sieht.
+    if (poorMove || visibleFindings.length > 0) {
       addBoardArrow(replyFrom, replyTo, "reply");
     }
 
-    // Taktische Motive werden auch bei sonst guten Zügen eingezeichnet.
-    // Widerlegte oder durch eine Mattfolge überlagerte Kandidaten bleiben verborgen.
-    for (const finding of selectedMove.tactical_findings ?? []) {
-      if (["refuted", "superseded"].includes(finding.confidence)) continue;
-      if (!isBoardSquare(finding.attacker_square)) continue;
-      for (const target of finding.target_squares ?? []) {
-        addBoardArrow(finding.attacker_square, target, "attack");
+    if (replyBoard && replyColor) {
+      for (const finding of visibleFindings) {
+        if (!isBoardSquare(finding.attacker_square)) continue;
+
+        const attacker = replyBoard.get(finding.attacker_square);
+        if (!attacker || attacker.color !== replyColor) continue;
+
+        // Nur tatsächlich besetzte gegnerische Felder, die von der
+        // Angriffsfigur in der Antwortstellung angegriffen werden.
+        const attackedTargets = [...new Set(finding.target_squares ?? [])]
+          .filter(isBoardSquare)
+          .filter((target) => {
+            const targetPiece = replyBoard?.get(target);
+            return Boolean(
+              targetPiece
+              && targetPiece.color !== replyColor
+              && replyBoard?.isAttacked(target, replyColor)
+            );
+          });
+
+        if (finding.motif === "fork_candidate") {
+          // Eine Gabel wird nur gezeichnet, wenn wenigstens zwei
+          // gegnerische Figuren tatsächlich angegriffen werden.
+          if (attackedTargets.length < 2) continue;
+          for (const target of attackedTargets) {
+            addBoardArrow(finding.attacker_square, target, "attack");
+          }
+        } else if (finding.motif === "skewer_candidate") {
+          // Beim Spieß ist zunächst nur die vordere Figur wirklich
+          // angegriffen; die dahinterstehende Figur bleibt lediglich bedroht.
+          const frontTarget = attackedTargets[0];
+          if (frontTarget) {
+            addBoardArrow(finding.attacker_square, frontTarget, "attack");
+          }
+        } else if (finding.motif === "absolute_pin") {
+          // Eine Fesselung erhält genau einen Pfeil zur gefesselten Figur.
+          const pinnedTarget = attackedTargets[0];
+          if (pinnedTarget) {
+            addBoardArrow(finding.attacker_square, pinnedTarget, "attack");
+          }
+        }
       }
     }
   }
@@ -2634,7 +2712,7 @@ export default function Home() {
                                   orient="auto"
                                   markerUnits="userSpaceOnUse"
                                 >
-                                  <path d="M 0 0 L 0.34 0.17 L 0 0.34 z" fill="#ef4444" />
+                                  <path d="M 0 0 L 0.34 0.17 L 0 0.34 z" fill="context-stroke" />
                                 </marker>
                               </defs>
                               {boardAnnotationArrows.map((arrow) => {
@@ -2647,45 +2725,12 @@ export default function Home() {
                                       y1={from.y}
                                       x2={to.x}
                                       y2={to.y}
-                                      stroke="#ef4444"
-                                      strokeWidth={arrow.kind === "reply" ? 0.12 : 0.075}
+                                      stroke={arrow.kind === "reply" ? "#ef4444" : "#f59e0b"}
+                                      strokeWidth={arrow.kind === "reply" ? 0.13 : 0.085}
                                       strokeLinecap="round"
-                                      strokeDasharray={arrow.kind === "reply" ? undefined : "0.18 0.12"}
-                                      opacity={arrow.kind === "reply" ? 0.98 : 0.82}
+                                      strokeDasharray={arrow.kind === "reply" ? undefined : "0.16 0.12"}
+                                      opacity={arrow.kind === "reply" ? 1 : 0.92}
                                       markerEnd="url(#audit-chess-arrowhead)"
-                                    />
-                                    <circle
-                                      cx={to.x}
-                                      cy={to.y}
-                                      r={arrow.kind === "reply" ? 0.2 : 0.17}
-                                      fill="#7f1d1d"
-                                      fillOpacity="0.35"
-                                      stroke="#f87171"
-                                      strokeWidth="0.07"
-                                    />
-                                    <circle
-                                      cx={to.x}
-                                      cy={to.y}
-                                      r="0.055"
-                                      fill="#fecaca"
-                                    />
-                                    <line
-                                      x1={to.x - 0.28}
-                                      y1={to.y}
-                                      x2={to.x + 0.28}
-                                      y2={to.y}
-                                      stroke="#f87171"
-                                      strokeWidth="0.045"
-                                      strokeLinecap="round"
-                                    />
-                                    <line
-                                      x1={to.x}
-                                      y1={to.y - 0.28}
-                                      x2={to.x}
-                                      y2={to.y + 0.28}
-                                      stroke="#f87171"
-                                      strokeWidth="0.045"
-                                      strokeLinecap="round"
                                     />
                                   </g>
                                 );
@@ -2695,7 +2740,7 @@ export default function Home() {
                           </div>
                           {boardAnnotationArrows.length > 0 && (
                             <p className="mt-2 text-[10px] leading-4 text-red-300/90">
-                              Durchgezogener Pfeil: beste gegnerische Antwort nach einem Fehler. Gestrichelte Pfeile mit Zielkreuzen: erkannte Gabeln, Spieße und weitere Angriffe.
+                              Rot: bester Antwortzug. Gelb gestrichelt: tatsächlich angegriffene Figuren bei Gabel, Spieß oder Fesselung.
                             </p>
                           )}
                           {pendingPromotion && (
