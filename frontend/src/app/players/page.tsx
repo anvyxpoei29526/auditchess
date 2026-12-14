@@ -81,6 +81,8 @@ type PlayerIntelligence = {
   }[];
   opening_repertoire: {
     eco: string | null;
+    eco_codes: string[];
+    variants: number;
     opening: string;
     color: "white" | "black";
     games: number;
@@ -1596,7 +1598,9 @@ export default function PlayersPage() {
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="text-[10px] font-semibold text-slate-500">
-                              {opening.eco ?? "ECO –"}
+                              {opening.eco_codes.length > 0
+                                ? `${opening.eco_codes.slice(0, 3).join(" · ")}${opening.eco_codes.length > 3 ? ` +${opening.eco_codes.length - 3}` : ""}`
+                                : "ECO –"}
                             </span>
                             <span className="rounded-full border border-slate-700 px-2 py-0.5 text-[10px] text-slate-400">
                               {opening.color === "white" ? "Weiß" : "Schwarz"}
@@ -1606,7 +1610,7 @@ export default function PlayersPage() {
                             {opening.opening}
                           </div>
                           <div className="mt-1 text-[11px] text-slate-500">
-                            {opening.games} Partien · {opening.wins} S · {opening.draws} R · {opening.losses} N
+                            {opening.games} Partien · {opening.variants} Varianten · {opening.wins} S · {opening.draws} R · {opening.losses} N
                           </div>
                         </div>
                         <div className="text-right">
