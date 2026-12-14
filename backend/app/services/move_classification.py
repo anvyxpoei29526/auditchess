@@ -449,9 +449,9 @@ def _is_brilliant_sacrifice(
     after_mate_for_mover: int | None,
 ) -> bool:
     """
-    Brilliant verlangt einen sehr schwer zu findenden Bestzug, bei dem
-    eine wertvolle Figur tatsächlich geopfert und der taktische Ertrag
-    erst in einer längeren Hauptvariante sichtbar wird.
+    Brilliant verlangt einen klaren Bestzug, bei dem eine wertvolle Figur
+    in der Engine-Hauptvariante tatsächlich geopfert wird und die Bewertung
+    nach der stärksten gegnerischen Antwort dennoch gehalten wird.
     """
     if (
         not before_fen
@@ -517,7 +517,6 @@ def _is_brilliant_sacrifice(
             return False
 
         captured_sacrifice = False
-        applied_plies = 0
 
         for ply_index, reply in enumerate(pv_after_move[:16]):
             if reply not in board.legal_moves:
@@ -533,7 +532,6 @@ def _is_brilliant_sacrifice(
                     captured_sacrifice = True
 
             board.push(reply)
-            applied_plies += 1
 
         if not captured_sacrifice:
             return False
@@ -603,10 +601,9 @@ def _is_great_move(
         if move not in board.legal_moves:
             return False
 
-        # Eine ruhige, deutlich beste Entscheidung in einer Stellung mit
-        # vielen vernünftigen Kandidaten ist ein belastbares Schwierigkeits-
-        # signal. Bei Schlagzügen muß die Hauptvariante einen späteren
-        # Materialgewinn belegen; einfache Sofortgewinne genügen nicht.
+        # Der deutliche Abstand zur zweitbesten Variante belegt die
+        # Schwierigkeit. Eine ausreichende Zahl legaler Kandidaten verhindert,
+        # daß erzwungene Einzelzüge unnötig ausgezeichnet werden.
         if (
             not board.is_capture(move)
             and not board.gives_check(move)
