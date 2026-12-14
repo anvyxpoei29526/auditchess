@@ -897,6 +897,27 @@ def build_move_explanation(
     best_pv_san: str | None = None,
 ) -> str | None:
     """Erstellt eine belegbare Erklärung für Fehler, Patzer und verpasste Chancen."""
+    if classification == "missed_mate":
+        side_prefix = f"{move_number}." if mover_is_white else f"{move_number}..."
+        parts = [
+            f"Mit {side_prefix} {played_move_san} hast du eine forcierte Mattchance ausgelassen."
+        ]
+        if best_move_san and best_move_san != played_move_san:
+            parts.append(
+                f"Stockfish bevorzugt {side_prefix} {best_move_san}; "
+                "dieser Zug hält die Mattdrohung aufrecht."
+            )
+        elif before_mate_for_mover is not None and before_mate_for_mover > 0:
+            parts.append(
+                "Der beste Zug hätte die forcierte Mattdrohung aufrechterhalten."
+            )
+        if before_mate_for_mover is not None and before_mate_for_mover > 0:
+            parts.append(
+                f"Vor deinem Zug bestand eine forcierte Mattfolge in "
+                f"{before_mate_for_mover} Zügen."
+            )
+        return " ".join(parts)
+
     if classification == "miss":
         return _build_miss_explanation(
             before_fen=before_fen,
@@ -937,10 +958,16 @@ def build_move_explanation(
     )
 
     if classification not in {"mistake", "blunder"}:
+        has_measurable_eval_loss = (
+            before_cp_for_mover is not None
+            and after_cp_for_mover is not None
+            and before_cp_for_mover - after_cp_for_mover >= 10
+        )
         if (
             classification in {"inaccuracy", "good", "excellent"}
             and best_move_san
             and best_move_san != played_move_san
+            and (alternative is not None or has_measurable_eval_loss)
         ):
             parts = []
             if alternative:
