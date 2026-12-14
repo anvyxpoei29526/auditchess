@@ -2769,6 +2769,9 @@ def attempt_player_puzzle(
         }
 
     correct = submitted_move == expected_move
+    wrong_move_explanation = None
+    opponent_reply_line_san = None
+    evaluation_gap_pawns = None
     if not correct:
         engine_path = os.getenv("STOCKFISH_PATH", "/usr/local/bin/stockfish")
         engine_workdir = os.getenv("STOCKFISH_WORKDIR", "/opt/stockfish")
@@ -2799,13 +2802,59 @@ def attempt_player_puzzle(
                     limit,
                     root_moves=[submitted_move],
                 )
-                best_score = best_info["score"].pov(board.turn).score(mate_score=100000)
-                candidate_score = candidate_info["score"].pov(board.turn).score(mate_score=100000)
+                best_score_object = best_info["score"].pov(board.turn)
+                candidate_score_object = candidate_info["score"].pov(board.turn)
+                best_score = best_score_object.score(mate_score=100000)
+                candidate_score = candidate_score_object.score(mate_score=100000)
                 correct = (
                     best_score is not None
                     and candidate_score is not None
                     and candidate_score >= best_score - tolerance_cp
                 )
+
+                # Die Antwortvariante zeigt, welche konkrete Gegenfortsetzung
+                # den eingereichten Zug widerlegt, ohne den Lösungszug offenzulegen.
+                candidate_pv = list(candidate_info.get("pv") or [])
+                if candidate_pv and candidate_pv[0] == submitted_move:
+                    candidate_pv = candidate_pv[1:]
+
+                reply_board = board.copy()
+                reply_board.push(submitted_move)
+                reply_san_moves = []
+                for reply_move in candidate_pv[:6]:
+                    if reply_move not in reply_board.legal_moves:
+                        break
+                    reply_san_moves.append(reply_board.san(reply_move))
+                    reply_board.push(reply_move)
+                opponent_reply_line_san = " ".join(reply_san_moves) or None
+
+                if opponent_reply_line_san:
+                    first_reply = reply_san_moves[0]
+                    wrong_move_explanation = (
+                        f"Nach deinem Zug {board.san(submitted_move)} findet Stockfish "
+                        f"die Gegenfortsetzung {first_reply}. "
+                        "Die angezeigte Variante zeigt, wie der Gegner darauf weiterspielen kann."
+                    )
+                else:
+                    wrong_move_explanation = (
+                        "Stockfish bewertet deinen Zug deutlich schwächer als die beste "
+                        "Fortsetzung. Suche nach einer Möglichkeit, die gegnerische Antwort "
+                        "zu verhindern oder eine eigene Drohung aufzubauen."
+                    )
+
+                best_score_cp = best_score_object.score()
+                candidate_score_cp = candidate_score_object.score()
+                if best_score_cp is not None and candidate_score_cp is not None:
+                    evaluation_gap_pawns = round(
+                        max(0, best_score_cp - candidate_score_cp) / 100,
+                        1,
+                    )
+                    if evaluation_gap_pawns >= 0.1:
+                        wrong_move_explanation += (
+                            f" Die Stellung ist laut Engine ungefähr "
+                            f"{evaluation_gap_pawns:.1f} Bauern schlechter als nach "
+                            "der stärksten Fortsetzung."
+                        )
         except Exception as exc:
             print(f"Rätselprüfung für Halbzug {move.ply} fehlgeschlagen: {exc}")
             raise HTTPException(
@@ -2867,6 +2916,12 @@ def attempt_player_puzzle(
                 if submitted_move == expected_move
                 else None
             ),
+        })
+    else:
+        response.update({
+            "explanation": wrong_move_explanation,
+            "opponent_reply_line_san": opponent_reply_line_san,
+            "evaluation_gap_pawns": evaluation_gap_pawns,
         })
     return response
 
