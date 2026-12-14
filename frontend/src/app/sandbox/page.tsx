@@ -214,75 +214,21 @@ function uciForMove(fen: string, san: string): string {
 
 function buildSandboxMoveExplanation(
   san: string,
-  before: SequencePosition,
-  after: SequencePosition,
   rating: MoveRating
 ): string {
   if (rating.explanation?.trim()) return rating.explanation;
 
-  const board = new Chess(before.fen);
-  const mover = board.turn();
-  const moverName = mover === "w" ? "Weiß" : "Schwarz";
-  const moveNumber = board.moveNumber();
-  const movePrefix = `${moveNumber}${mover === "w" ? "." : "..."}`;
-  const played = board.move(san);
-  if (!played) throw new Error("Der Zug konnte für die Erklärung nicht nachgespielt werden.");
+  const preferredMove =
+    rating.best_move_san && rating.best_move_san !== san
+      ? `Stockfish bevorzugt ${rating.best_move_san}. `
+      : "";
 
-  const pieceNames: Record<string, string> = {
-    p: "Bauer",
-    n: "Springer",
-    b: "Läufer",
-    r: "Turm",
-    q: "Dame",
-    k: "König",
-  };
-  const description = played.isKingsideCastle()
-    ? "rochiert kurz"
-    : played.isQueensideCastle()
-      ? "rochiert lang"
-      : played.isCapture() && played.captured
-        ? `schlägt mit dem ${pieceNames[played.piece]} auf ${played.to} einen ${pieceNames[played.captured]}`
-        : `zieht den ${pieceNames[played.piece]} von ${played.from} nach ${played.to}`;
-
-  const parts = [`${movePrefix} ${played.san}: ${moverName} ${description}.`];
-  if (board.isCheckmate()) {
-    parts.push("Der Zug setzt matt.");
-  } else if (board.isCheck()) {
-    parts.push("Der Zug gibt Schach.");
-  }
-
-  const isBest = rating.classification === "best";
-  if (isBest) {
-    parts.push("Das ist Stockfishs stärkster Zug in dieser Stellung.");
-  } else if (rating.best_move_san && rating.best_move_san !== played.san) {
-    parts.push(`Stockfish bevorzugt ${rating.best_move_san}.`);
-  }
-
-  const beforeValue = formatEvaluationForMover(before, mover);
-  const afterValue = formatEvaluationForMover(after, mover);
-  if (beforeValue !== "nicht verfügbar" && afterValue !== "nicht verfügbar") {
-    parts.push(`Die Bewertung aus Sicht von ${moverName} verändert sich von ${beforeValue} auf ${afterValue}.`);
-  }
-
-  const lossCp = rating.loss_cp;
-  if (!isBest && rating.best_move_san && rating.best_move_san !== played.san) {
-    if (lossCp !== null && lossCp >= 15) {
-      parts.push(`Nach diesem Zug verliert die Stellung aus Sicht von ${moverName} ungefähr ${(lossCp / 100).toFixed(2).replace(".", ",")} Bauern an Bewertung.`);
-    } else {
-      parts.push("Obwohl Stockfish einen anderen Zug an die erste Stelle setzt, bleibt die Stellungsbewertung nach dem gespielten Zug nahezu gleich. Der abweichende Favorit allein bedeutet hier keinen großen Bewertungsverlust.");
-    }
-  }
-
-  const opponentReply = rating.opponent_best_move_san ?? after.best_move_san;
-  if (
-    opponentReply &&
-    ["inaccuracy", "mistake", "blunder", "missed_mate", "miss"].includes(rating.classification)
-  ) {
-    parts.push(`Die stärkste Antwort des Gegners ist ${opponentReply}.`);
-  }
-
-  parts.push(`Einstufung wie in der Partieanalyse: ${classificationLabel(rating.classification)}.`);
-  return parts.join(" ");
+  return (
+    preferredMove +
+    `Für ${san} ließ sich aus den berechneten Varianten kein einzelner ` +
+    "strategischer Grund zuverlässig ableiten. Eine längere Zugfolge oder " +
+    "bloße Bewertungszahlen würden hier nur Scheingenauigkeit vermitteln."
+  );
 }
 
 async function requestPositionAnalysis(
@@ -879,8 +825,6 @@ export default function SandboxPage() {
       if (requestId !== explanationRequestRef.current) return;
       const explanation = buildSandboxMoveExplanation(
         san,
-        result.positions[0],
-        result.positions[1],
         {
           ...result.move_ratings[0],
           label: classificationLabel(result.move_ratings[0].classification),
