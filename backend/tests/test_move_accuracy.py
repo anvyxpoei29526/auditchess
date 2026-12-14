@@ -58,6 +58,10 @@ class WeightedMoveAccuracyTests(unittest.TestCase):
             weighted_accuracy(expanded),
         )
 
+    def test_miss_categories_have_separate_weights(self):
+        self.assertEqual(weighted_accuracy(["miss", "mistake", "missed_mate"]), 35.0)
+
+
     def test_accuracy_is_none_without_a_scorable_move(self):
         self.assertIsNone(weighted_accuracy(["book", "unclassified", "forced_loss"]))
         self.assertIsNone(weighted_accuracy_from_counts({"book": 2, "forced_loss": 1}))
