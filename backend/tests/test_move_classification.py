@@ -72,6 +72,60 @@ class MoveClassificationTests(unittest.TestCase):
 
         self.assertEqual(result, "book")
 
+    def test_book_classification_stops_after_four_full_moves(self):
+        pgn = (
+            "1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 "
+            "4. d3 d6 5. Nc3"
+        )
+        (self.book_dir / "a.tsv").write_text(
+            "eco\tname\tpgn\n"
+            f"C00\tTest Opening\t{pgn}\n",
+            encoding="utf-8",
+        )
+
+        moves = [
+            "e2e4", "e7e5", "g1f3", "b8c6",
+            "f1c4", "g8f6", "d2d3", "d7d6",
+            "b1c3",
+        ]
+
+        # Schwarz darf den vierten Zug noch als Buchzug spielen.
+        before_black_move_four = chess.Board()
+        for uci in moves[:7]:
+            before_black_move_four.push_uci(uci)
+        self.assertEqual(before_black_move_four.fullmove_number, 4)
+        self.assertTrue(
+            is_book_move(
+                before_black_move_four.fen(),
+                "d7d6",
+                self.book_dir,
+            )
+        )
+
+        # Nach vier vollständigen Zugpaaren endet die Buchbewertung.
+        before_move_five = chess.Board()
+        for uci in moves[:8]:
+            before_move_five.push_uci(uci)
+        self.assertEqual(before_move_five.fullmove_number, 5)
+        self.assertFalse(
+            is_book_move(
+                before_move_five.fen(),
+                "b1c3",
+                self.book_dir,
+            )
+        )
+
+        result = classify_move(
+            loss_cp=0,
+            played_move="b1c3",
+            best_move="c1e3",
+            before_cp=0,
+            after_cp=0,
+            before_fen=before_move_five.fen(),
+            book_dir=self.book_dir,
+        )
+        self.assertEqual(result, "excellent")
+
     def test_best_move_is_preserved(self):
         result = classify_move(
             loss_cp=0,
