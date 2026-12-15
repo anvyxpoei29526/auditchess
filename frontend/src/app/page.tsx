@@ -991,6 +991,7 @@ export default function Home() {
   const gameNameFilterRef = useRef("");
   const gameListRequestSequenceRef = useRef(0);
   const gameFilterInitialEffectRef = useRef(true);
+  const skipRestoredGameFilterEffectRef = useRef(false);
 
   const normalizedGameNameFilter = gameNameFilter.trim().toLowerCase();
   const nameFilteredGames = games.filter((game) => {
@@ -1110,8 +1111,27 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
+    let savedPlayerFilter = "";
+    try {
+      savedPlayerFilter = window.localStorage.getItem("auditchess.gameNameFilter") ?? "";
+    } catch {
+      // Der Filter bleibt auch ohne verfügbaren Browserspeicher benutzbar.
+    }
+
+    if (savedPlayerFilter.trim()) {
+      gameNameFilterRef.current = savedPlayerFilter;
+      skipRestoredGameFilterEffectRef.current = true;
+      setGameNameFilter(savedPlayerFilter);
+    }
+  }, []);
+
+  useEffect(() => {
     if (gameFilterInitialEffectRef.current) {
       gameFilterInitialEffectRef.current = false;
+      return;
+    }
+    if (skipRestoredGameFilterEffectRef.current) {
+      skipRestoredGameFilterEffectRef.current = false;
       return;
     }
 
@@ -2521,6 +2541,15 @@ export default function Home() {
                     const value = event.target.value;
                     gameNameFilterRef.current = value;
                     setGameNameFilter(value);
+                    try {
+                      if (value.trim()) {
+                        window.localStorage.setItem("auditchess.gameNameFilter", value);
+                      } else {
+                        window.localStorage.removeItem("auditchess.gameNameFilter");
+                      }
+                    } catch {
+                      // Auch ohne Browserspeicher bleibt die laufende Filterung wirksam.
+                    }
                     setGameFilterLoading(true);
                     setVisibleGamesCount(10);
                   }}
