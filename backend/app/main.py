@@ -1541,6 +1541,19 @@ def game_accuracy_fields(
     return result
 
 
+@app.get("/api/games/failed-count")
+def get_failed_game_count(
+    db: Session = Depends(get_db),
+):
+    return {
+        "failed_count": (
+            db.query(Game)
+            .filter(Game.status == "failed")
+            .count()
+        )
+    }
+
+
 @app.get("/api/games")
 def get_games(
     player: str | None = None,
@@ -2355,6 +2368,138 @@ def reanalyze_game(
             "speichern. Die eingestellten Stockfish-Werte bleiben erhalten."
         ),
     }
+
+
+def enqueue_failed_analysis_games(
+    db: Session,
+    queue: Queue,
+    request: GameReanalysisRequest,
+) -> dict:
+    """Reiht ausschließlich fehlgeschlagene Partien erneut zur Analyse ein."""
+    failed_games = (
+        db.query(Game)
+        .filter(Game.status == "failed")
+        .order_by(Game.id.asc())
+        .with_for_update(skip_locked=True)
+        .all()
+    )
+
+    if not failed_games:
+        return {
+            "queued_count": 0,
+            "failed_count": 0,
+            "game_ids": [],
+            "errors": [],
+            "message": "Keine fehlgeschlagenen Analysen gefunden.",
+        }
+
+    pending = []
+    for game in failed_games:
+        old_job_id = game.analysis_job_id
+        new_job_id = uuid.uuid4().hex
+        game.status = "queued"
+        game.progress_plies = 0
+        game.analysis_error = None
+        game.analysis_job_id = new_job_id
+        pending.append((game.id, old_job_id, new_job_id))
+
+    # Alle gefundenen Partien werden vor dem Einreihen als neu beansprucht
+    # markiert. Gleichzeitige Aufrufe können dieselben Partien nicht doppelt
+    # einreihen; der Worker erkennt ausschließlich die neue Job-Kennung an.
+    db.commit()
+
+    queued_ids: list[int] = []
+    errors: list[dict[str, str | int]] = []
+
+    for game_id, old_job_id, new_job_id in pending:
+        if old_job_id and old_job_id != new_job_id:
+            try:
+                old_job = queue.fetch_job(old_job_id)
+                if old_job is not None:
+                    old_status = old_job.get_status(refresh=True)
+                    old_status = getattr(old_status, "value", old_status)
+
+                    if old_status == "queued":
+                        old_job.cancel()
+                    elif old_status == "started":
+                        send_stop_job_command(queue.connection, old_job_id)
+            except Exception as exc:
+                print(
+                    f"Alter Analyseauftrag {old_job_id} für Partie "
+                    f"{game_id} konnte nicht ausdrücklich beendet werden: {exc}"
+                )
+
+        try:
+            job = queue.enqueue(
+                "app.services.analysis_service.analyze_game",
+                game_id,
+                request.limit_mode,
+                request.seconds,
+                request.depth,
+                request.nodes,
+                request.multipv,
+                job_id=new_job_id,
+                job_timeout=3600,
+            )
+            queued_ids.append(game_id)
+            if job.id != new_job_id:
+                queued_game = (
+                    db.query(Game)
+                    .filter(Game.id == game_id)
+                    .with_for_update()
+                    .first()
+                )
+                if queued_game is not None and queued_game.analysis_job_id == new_job_id:
+                    queued_game.analysis_job_id = job.id
+                    db.commit()
+        except Exception as exc:
+            db.rollback()
+            failed_game = (
+                db.query(Game)
+                .filter(Game.id == game_id)
+                .with_for_update()
+                .first()
+            )
+            if failed_game is not None and failed_game.analysis_job_id == new_job_id:
+                failed_game.status = "failed"
+                failed_game.analysis_error = (
+                    f"Erneutes Einreihen der Analyse fehlgeschlagen: {exc}"[:2000]
+                )
+                db.commit()
+            errors.append({"game_id": game_id, "error": str(exc)[:500]})
+
+    remaining_failed = (
+        db.query(Game)
+        .filter(Game.status == "failed")
+        .count()
+    )
+    return {
+        "queued_count": len(queued_ids),
+        "failed_count": remaining_failed,
+        "game_ids": queued_ids,
+        "errors": errors,
+        "message": (
+            f"{len(queued_ids)} fehlgeschlagene Analyse(n) erneut eingereiht."
+            if queued_ids
+            else "Keine Analyse konnte erneut eingereiht werden."
+        ),
+    }
+
+
+@app.post("/api/games/retry-failed")
+def retry_failed_analyses(
+    request: GameReanalysisRequest,
+    db: Session = Depends(get_db),
+):
+    try:
+        queue = get_queue()
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Analysewarteschlange nicht erreichbar: {exc}",
+        ) from exc
+
+    return enqueue_failed_analysis_games(db, queue, request)
 
 
 @app.get("/api/games/{game_id}")
