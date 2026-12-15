@@ -146,7 +146,11 @@ def _piece_loss_explanation(
             )
             attacker_piece = attacker_board.piece_at(attacker_square)
             if attacker_piece is not None:
-                attacker_name = PIECE_NAMES[attacker_piece.piece_type]
+                attacker_name = (
+                    "Bauern"
+                    if attacker_piece.piece_type == chess.PAWN
+                    else PIECE_NAMES[attacker_piece.piece_type]
+                )
                 attack_detail = (
                     f"Der {piece_name} auf {square_name} "
                     f"{'stand bereits' if was_already_attacked else 'steht nach dem Zug'} "
@@ -547,10 +551,16 @@ def _build_positional_explanation(
         if piece is None:
             return None
         replay.push(move)
-        moved_piece_survives = _piece_survives_reply_line(
-            after,
-            move.to_square,
-            opponent_pv,
+        # Ohne berechnete Antwortvariante beschreiben wir nur den unmittelbar
+        # sichtbaren Stellungszustand. Mit PV muß der Stein die Folge überleben.
+        moved_piece_survives = (
+            after.piece_at(move.to_square) == piece
+            if not opponent_pv
+            else _piece_survives_reply_line(
+                after,
+                move.to_square,
+                opponent_pv,
+            )
         )
         if (
             replay.board_fen() != after.board_fen()
@@ -709,6 +719,7 @@ def _build_best_alternative_reason(
         if best_piece is None:
             return None
         best_board.push(best)
+        best_reply = list(best_pv[1:])
         best_piece_survives = _piece_survives_reply_line(
             best_board,
             best.to_square,
@@ -716,7 +727,6 @@ def _build_best_alternative_reason(
         )
         actual_board = before.copy(stack=False)
         actual_board.push(played)
-        best_reply = list(best_pv[1:])
         side_prefix = f"{move_number}." if mover_is_white else f"{move_number}..."
         reasons: list[str] = []
 
@@ -1133,10 +1143,11 @@ def build_move_explanation(
         )
         if piece_loss:
             side_prefix = f"{move_number}." if mover_is_white else f"{move_number}..."
-            parts = [piece_loss]
+            played_label = f"{side_prefix} {played_move_san}"
+            parts = [f"Nach {played_label}: {piece_loss}"]
             if best_move_san and best_move_san != played_move_san:
                 parts.append(
-                    f"Stockfish bevorzugt stattdessen {side_prefix} {best_move_san}."
+                    f"Stockfish bevorzugt {side_prefix} {best_move_san}."
                 )
             if (
                 before_cp_for_mover is not None
