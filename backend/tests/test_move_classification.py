@@ -574,6 +574,28 @@ class MoveClassificationTests(unittest.TestCase):
 
         self.assertEqual(result, "missed_mate")
 
+    def test_missed_mate_penalty_scales_with_forced_mate_distance(self):
+        cases = [
+            (3, "missed_mate"),
+            (5, "missed_mate"),
+            (6, "mistake"),
+            (10, "mistake"),
+            (11, "inaccuracy"),
+            (18, "inaccuracy"),
+        ]
+
+        for mate_distance, expected in cases:
+            with self.subTest(mate_distance=mate_distance):
+                result = classify_move(
+                    loss_cp=100,
+                    played_move="a2a3",
+                    best_move="b2b3",
+                    before_mate=mate_distance,
+                    after_mate=None,
+                    book_dir=self.book_dir,
+                )
+                self.assertEqual(result, expected)
+
     def test_opponents_forced_mate_still_counts_as_missed_mate(self):
         result = classify_move(
             loss_cp=100,
