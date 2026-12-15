@@ -733,13 +733,17 @@ def classify_move(
     if is_best:
         return "best"
 
-    # 3. Matt-Sonderfälle: Schwer ist nur der Verlust der erzwungenen
-    # Mattstellung. Bleibt nach dem gespielten Zug ein positives Matt für
-    # denselben Spieler bestehen, ist der Sieg weiterhin erzwungen – auch
-    # wenn die Umwandlung oder eine andere Fortsetzung mehr Züge benötigt.
+    # 3. Matt-Sonderfälle nach menschlicher Erkennbarkeit abstufen:
+    # kurze Mattfolgen sind ein schwerer Fehler, längere werden milder
+    # bewertet. Bleibt das Matt nach dem Zug erzwungen, ist es kein Fehler,
+    # selbst wenn die gewählte Gewinnfolge länger dauert.
     if before_mate is not None and before_mate > 0:
         if after_mate is None or after_mate <= 0:
-            return "missed_mate"
+            if before_mate <= 5:
+                return "missed_mate"
+            if before_mate <= 10:
+                return "mistake"
+            return "inaccuracy"
 
         return "good"
 
