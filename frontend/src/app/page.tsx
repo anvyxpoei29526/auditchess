@@ -1159,7 +1159,27 @@ export default function Home() {
         );
 
         if (!response.ok) {
-          throw new Error("Partie konnte nicht geladen werden.");
+          let detail = "";
+          try {
+            const errorData = await response.json();
+            detail = typeof errorData.detail === "string"
+              ? errorData.detail
+              : typeof errorData.message === "string"
+                ? errorData.message
+                : "";
+          } catch {
+            // Die Antwort enthält möglicherweise keinen JSON-Fehlertext.
+          }
+
+          if (response.status === 404) {
+            throw new Error(
+              `Partie #${selectedGameId} wurde in der Datenbank nicht gefunden. Wurde das PostgreSQL-Volume geleert, müssen die Partien erneut aus PGN oder Chess.com importiert werden.`
+            );
+          }
+
+          throw new Error(
+            detail || `Die Partieanalyse konnte nicht geladen werden (HTTP ${response.status}).`
+          );
         }
 
         const data: GameDetail = await response.json();
