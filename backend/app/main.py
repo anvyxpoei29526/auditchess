@@ -2238,64 +2238,73 @@ def get_game(
             and move.fen_after
             and move.uci
         ):
-            mover_is_white = (move.color or "").strip().casefold() == "white"
-            before_cp = move.evaluation_before_cp
-            after_cp = move.evaluation_after_cp
-            before_mate = move.mate_before_white
-            after_mate = move.mate_after_white
-            if not mover_is_white:
-                before_cp = -before_cp if before_cp is not None else None
-                after_cp = -after_cp if after_cp is not None else None
-                before_mate = -before_mate if before_mate is not None else None
-                after_mate = -after_mate if after_mate is not None else None
-
-            opponent_pv = []
-            if move.opponent_pv_san:
-                try:
-                    pv_board = chess.Board(move.fen_after)
-                    for token in move.opponent_pv_san.split():
-                        try:
-                            pv_move = pv_board.parse_san(token)
-                        except (ValueError, TypeError):
-                            break
-                        opponent_pv.append(pv_move)
-                        pv_board.push(pv_move)
-                except (ValueError, TypeError):
-                    opponent_pv = []
-
-            best_pv = []
-            if move.pv_san:
-                try:
-                    best_board = chess.Board(move.fen_before)
-                    for token in move.pv_san.split():
-                        try:
-                            best_pv_move = best_board.parse_san(token)
-                        except (ValueError, TypeError):
-                            break
-                        best_pv.append(best_pv_move)
-                        best_board.push(best_pv_move)
-                except (ValueError, TypeError):
-                    best_pv = []
-
-            rebuilt_explanation = build_move_explanation(
-                classification=move.classification,
-                before_fen=move.fen_before,
-                after_fen=move.fen_after,
-                move_number=move.move_number,
-                mover_is_white=mover_is_white,
-                played_move_uci=move.uci,
-                played_move_san=move.san,
-                best_move_san=move.best_move_san,
-                opponent_best_move_san=move.opponent_best_move_san,
-                opponent_pv=opponent_pv,
-                opponent_pv_san=move.opponent_pv_san,
-                before_cp_for_mover=before_cp,
-                after_cp_for_mover=after_cp,
-                before_mate_for_mover=before_mate,
-                after_mate_for_mover=after_mate,
-                best_pv=best_pv,
-            )
-            explanation = rebuilt_explanation
+            try:
+                mover_is_white = (move.color or "").strip().casefold() == "white"
+                before_cp = move.evaluation_before_cp
+                after_cp = move.evaluation_after_cp
+                before_mate = move.mate_before_white
+                after_mate = move.mate_after_white
+                if not mover_is_white:
+                    before_cp = -before_cp if before_cp is not None else None
+                    after_cp = -after_cp if after_cp is not None else None
+                    before_mate = -before_mate if before_mate is not None else None
+                    after_mate = -after_mate if after_mate is not None else None
+    
+                opponent_pv = []
+                if move.opponent_pv_san:
+                    try:
+                        pv_board = chess.Board(move.fen_after)
+                        for token in move.opponent_pv_san.split():
+                            try:
+                                pv_move = pv_board.parse_san(token)
+                            except (ValueError, TypeError):
+                                break
+                            opponent_pv.append(pv_move)
+                            pv_board.push(pv_move)
+                    except (ValueError, TypeError):
+                        opponent_pv = []
+    
+                best_pv = []
+                if move.pv_san:
+                    try:
+                        best_board = chess.Board(move.fen_before)
+                        for token in move.pv_san.split():
+                            try:
+                                best_pv_move = best_board.parse_san(token)
+                            except (ValueError, TypeError):
+                                break
+                            best_pv.append(best_pv_move)
+                            best_board.push(best_pv_move)
+                    except (ValueError, TypeError):
+                        best_pv = []
+    
+                rebuilt_explanation = build_move_explanation(
+                    classification=move.classification,
+                    before_fen=move.fen_before,
+                    after_fen=move.fen_after,
+                    move_number=move.move_number,
+                    mover_is_white=mover_is_white,
+                    played_move_uci=move.uci,
+                    played_move_san=move.san,
+                    best_move_san=move.best_move_san,
+                    opponent_best_move_san=move.opponent_best_move_san,
+                    opponent_pv=opponent_pv,
+                    opponent_pv_san=move.opponent_pv_san,
+                    before_cp_for_mover=before_cp,
+                    after_cp_for_mover=after_cp,
+                    before_mate_for_mover=before_mate,
+                    after_mate_for_mover=after_mate,
+                    best_pv=best_pv,
+                )
+                explanation = rebuilt_explanation
+            except Exception as exc:
+                # Eine fehlerhafte Zugerklärung darf den Abruf der gesamten
+                # Partie nicht verhindern. Die gespeicherte Erklärung bleibt
+                # als Rückfallwert erhalten.
+                print(
+                    f"Zugerklärung für Partie {game_id}, Halbzug {move.ply} "
+                    f"konnte nicht neu berechnet werden: {exc}"
+                )
         explanations_by_move[move.id] = explanation
 
     findings_by_move = {}
