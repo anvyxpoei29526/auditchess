@@ -64,6 +64,7 @@ class WeightedMoveAccuracyTests(unittest.TestCase):
         self.assertEqual(CLASSIFICATION_ACCURACY_WEIGHTS["mistake"], 20.0)
         self.assertEqual(CLASSIFICATION_ACCURACY_WEIGHTS["miss"], 15.0)
         self.assertEqual(CLASSIFICATION_ACCURACY_WEIGHTS["missed_mate"], 5.0)
+        self.assertEqual(weighted_accuracy(["good"]), 78.0)
 
 
     def test_accuracy_is_none_without_a_scorable_move(self):
