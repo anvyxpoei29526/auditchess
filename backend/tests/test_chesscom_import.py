@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from app.main import (
     build_position_board,
     chesscom_player_name_variants,
+    extract_pgn_clock_snapshots,
     fetch_chesscom_archives,
     game_summary,
     normalize_chesscom_username,
@@ -20,6 +21,25 @@ from app.main import (
 
 
 class ChessDrawDetectionTests(unittest.TestCase):
+    def test_pgn_clock_comments_are_assigned_to_the_moving_player(self):
+        pgn_text = """[Event "Clock test"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "White"]
+[Black "Black"]
+[Result "*"]
+
+1. e4 {[%clk 0:04:55.5]} e5 {[%clk 0:04:54.2]} 2. Nf3 {[%clk 0:04:50.0]} *
+"""
+        clocks = extract_pgn_clock_snapshots(pgn_text)
+        self.assertEqual(clocks[1]["clock_white_seconds"], 295.5)
+        self.assertIsNone(clocks[1]["clock_black_seconds"])
+        self.assertEqual(clocks[2]["clock_white_seconds"], 295.5)
+        self.assertEqual(clocks[2]["clock_black_seconds"], 294.2)
+        self.assertEqual(clocks[3]["clock_white_seconds"], 290.0)
+        self.assertEqual(clocks[3]["clock_black_seconds"], 294.2)
+
     def test_pgn_termination_detects_threefold_repetition_without_header_reason(self):
         pgn_text = """[Event "Repetition test"]
 [Site "?"]
