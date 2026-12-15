@@ -117,11 +117,21 @@ def _piece_loss_explanation(
         piece_name = PIECE_NAMES[capture["victim_type"]]
         square_name = capture["victim_square"]
         capture_san = capture["capture_san"]
-        before_attackers = before.attackers(not mover, square)
+        victim_was_already_on_square = (
+            before.piece_at(square) is not None
+            and before.piece_at(square).color == mover
+            and before.piece_at(square).piece_type == capture["victim_type"]
+        )
+        before_attackers = (
+            before.attackers(not mover, square)
+            if victim_was_already_on_square
+            else set()
+        )
         after_attackers = after.attackers(not mover, square)
-        was_already_attacked = bool(before_attackers)
+        continuing_attackers = before_attackers & after_attackers
+        was_already_attacked = bool(continuing_attackers)
         attacker_board = before if was_already_attacked else after
-        attackers = before_attackers or after_attackers
+        attackers = continuing_attackers if was_already_attacked else after_attackers
 
         attack_detail = ""
         if attackers:
