@@ -2664,7 +2664,7 @@ export default function Home() {
                         {failedGameCount} fehlgeschlagene Analyse(n)
                       </p>
                       <p className="mt-1 text-[10px] leading-4 text-slate-400">
-                        Nur fehlgeschlagene Partien werden erneut eingereiht.
+                        Alle fehlgeschlagenen Partien, unabhängig vom gesetzten Filter. Laufende und fertige Partien bleiben unberührt.
                       </p>
                     </div>
                     <button
