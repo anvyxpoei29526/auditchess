@@ -1,13 +1,60 @@
+import io
 import unittest
 from unittest.mock import patch
 
+import chess
+import chess.pgn
 from fastapi import HTTPException
 
 from app.main import (
+    build_position_board,
     chesscom_player_name_variants,
     fetch_chesscom_archives,
     normalize_chesscom_username,
+    position_terminal_status,
+    termination_from_pgn,
 )
+
+
+class ChessDrawDetectionTests(unittest.TestCase):
+    def test_pgn_termination_detects_threefold_repetition_without_header_reason(self):
+        pgn_text = """[Event "Repetition test"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "White"]
+[Black "Black"]
+[Result "1/2-1/2"]
+[Termination "normal"]
+
+1. Nf3 Nf6 2. Ng1 Ng8 3. Nf3 Nf6 4. Ng1 Ng8 1/2-1/2
+"""
+        parsed_game = chess.pgn.read_game(io.StringIO(pgn_text))
+        self.assertIsNotNone(parsed_game)
+        self.assertEqual(termination_from_pgn(parsed_game), "repetition")
+
+    def test_position_analysis_replays_history_to_detect_threefold_repetition(self):
+        moves_uci = [
+            "g1f3", "g8f6", "f3g1", "f6g8",
+            "g1f3", "g8f6", "f3g1", "f6g8",
+        ]
+        replay = chess.Board()
+        for uci in moves_uci:
+            replay.push_uci(uci)
+
+        board = build_position_board(
+            replay.fen(),
+            chess.STARTING_FEN,
+            moves_uci,
+        )
+        self.assertTrue(board.is_repetition(3))
+        self.assertEqual(position_terminal_status(board), "repetition")
+
+    def test_stalemate_is_reported_as_terminal(self):
+        stalemate_fen = "7k/5Q2/6K1/8/8/8/8/8 b - - 0 1"
+        board = build_position_board(stalemate_fen)
+        self.assertTrue(board.is_stalemate())
+        self.assertEqual(position_terminal_status(board), "stalemate")
 
 
 class ChessComUsernameTests(unittest.TestCase):
