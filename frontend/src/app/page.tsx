@@ -8,6 +8,7 @@ import type { PieceDropHandlerArgs, SquareHandlerArgs } from "react-chessboard";
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -184,6 +185,8 @@ type PositionAnalysis = {
   depth: number | null;
   nodes: number | null;
   lines: PositionAnalysisLine[];
+  terminal_status?: string | null;
+  terminal_message?: string | null;
 };
 
 function formatMateWhite(mateWhite: number | null) {
@@ -218,6 +221,44 @@ type BoardAnnotationArrow = {
 
 function isBoardSquare(value: string | null | undefined): value is Square {
   return typeof value === "string" && /^[a-h][1-8]$/.test(value);
+}
+
+function replayUciHistory(startFen: string, movesUci: string[]): Chess | null {
+  try {
+    const chess = new Chess(startFen);
+    for (const uci of movesUci) {
+      const move = chess.move({
+        from: uci.slice(0, 2) as Square,
+        to: uci.slice(2, 4) as Square,
+        ...(uci.length > 4
+          ? { promotion: uci[4] as "q" | "r" | "b" | "n" }
+          : {}),
+      });
+      if (!move) return null;
+    }
+    return chess;
+  } catch {
+    return null;
+  }
+}
+
+function terminalPositionMessage(chess: Chess): string | null {
+  if (chess.isCheckmate()) {
+    return "Schachmatt. Die Partie ist beendet.";
+  }
+  if (chess.isStalemate()) {
+    return "Patt: Remis. Es gibt keinen legalen Zug mehr.";
+  }
+  if (chess.isThreefoldRepetition()) {
+    return "Remis durch dreifache Stellungswiederholung. Weitere Engine-Züge werden nicht mehr angezeigt.";
+  }
+  if (chess.isInsufficientMaterial()) {
+    return "Remis wegen unzureichenden Materials.";
+  }
+  if (chess.isDraw()) {
+    return "Die Stellung ist nach einer Remisregel ausgeglichen und beendet.";
+  }
+  return null;
 }
 
 function boardSquareCenter(
@@ -270,7 +311,7 @@ function terminationLabel(termination?: string | null) {
     checkmate: "Schachmatt",
     stalemate: "Patt",
     agreed_draw: "Remis vereinbart",
-    repetition: "Dreifache Stellungswiederholung",
+    repetition: "Remis durch dreifache Stellungswiederholung",
     insufficient_material: "Unzureichendes Material",
     fifty_move_rule: "50-Züge-Regel",
     rules_infraction: "Regelverstoß",
@@ -314,6 +355,8 @@ type AnalysisMoveContext = {
 
 type AnalysisPositionSnapshot = {
   fen: string;
+  historyStartFen: string;
+  historyUci: string[];
   moveLabel: string | null;
   lastMoveTo: string | null;
   lastMoveContext: AnalysisMoveContext | null;
@@ -1625,6 +1668,29 @@ export default function Home() {
 
   // Das freie Analysebrett überlagert die Partie nur lokal.
   const boardFen = analysisFen ?? currentFen;
+  const analysisHistoryStartFen =
+    analysisFen !== null
+      ? (
+          analysisLine[analysisLinePly]?.historyStartFen ??
+          selectedGame?.moves?.[0]?.fen_before ??
+          boardFen
+        )
+      : (selectedGame?.moves?.[0]?.fen_before ?? boardFen);
+  const analysisHistoryMovesUci = useMemo(
+    () => analysisFen !== null
+      ? (analysisLine[analysisLinePly]?.historyUci ?? [])
+      : (selectedGame?.moves ?? [])
+          .slice(0, selectedPly)
+          .map((move) => move.uci),
+    [analysisFen, analysisLine, analysisLinePly, selectedGame?.moves, selectedPly]
+  );
+  const positionHistoryBoard = useMemo(
+    () => replayUciHistory(analysisHistoryStartFen, analysisHistoryMovesUci),
+    [analysisHistoryStartFen, analysisHistoryMovesUci]
+  );
+  const currentPositionTerminalMessage = positionHistoryBoard
+    ? terminalPositionMessage(positionHistoryBoard)
+    : null;
 
   const lastMoveMarkerSquare =
     analysisFen !== null
@@ -1783,7 +1849,8 @@ export default function Home() {
     promotion?: "q" | "r" | "b" | "n"
   ): boolean => {
     try {
-      const chess = new Chess(boardFen);
+      if (currentPositionTerminalMessage) return false;
+      const chess = positionHistoryBoard ?? new Chess(boardFen);
 
       const nextGameMove = selectedGame?.moves?.[selectedPly] ?? null;
       const previousGameMove = selectedGame?.moves?.[selectedPly - 1] ?? null;
@@ -1860,15 +1927,20 @@ export default function Home() {
       const baseLine = analysisFen === null
         ? [{
             fen: boardFen,
+            historyStartFen: analysisHistoryStartFen,
+            historyUci: analysisHistoryMovesUci,
             moveLabel: null,
             lastMoveTo: null,
             lastMoveContext: null,
             lastMoveClassification: null,
           }]
         : analysisLine.slice(0, analysisLinePly + 1);
+      const currentSnapshot = baseLine[baseLine.length - 1];
       const fullMoveNumber = Number(boardFen.trim().split(/\s+/)[5] ?? "1");
       const nextSnapshot: AnalysisPositionSnapshot = {
         fen: nextFen,
+        historyStartFen: currentSnapshot?.historyStartFen ?? analysisHistoryStartFen,
+        historyUci: [...(currentSnapshot?.historyUci ?? analysisHistoryMovesUci), uci],
         moveLabel: `${fullMoveNumber}${playedMove.color === "w" ? "." : "..."} ${playedMove.san}`,
         lastMoveTo: targetSquare,
         lastMoveContext: nextAnalysisContext,
@@ -1907,8 +1979,8 @@ export default function Home() {
   };
 
   const handleSquareClick = ({ square }: SquareHandlerArgs) => {
-    if (pendingPromotion) return;
-    const chess = new Chess(boardFen);
+    if (pendingPromotion || currentPositionTerminalMessage) return;
+    const chess = positionHistoryBoard ?? new Chess(boardFen);
 
     if (selectedSquare === square) {
       setSelectedSquare(null);
@@ -2064,7 +2136,12 @@ export default function Home() {
   ]);
 
   const analyzeCurrentPosition = useCallback(
-    async (fen: string, signal?: AbortSignal) => {
+    async (
+      fen: string,
+      historyStartFen: string,
+      historyMovesUci: string[],
+      signal?: AbortSignal
+    ) => {
       const requestId = ++analysisSequence.current;
 
       setPositionAnalyzing(true);
@@ -2080,6 +2157,8 @@ export default function Home() {
           signal,
           body: JSON.stringify({
             fen,
+            history_start_fen: historyStartFen,
+            history_moves_uci: historyMovesUci,
             limit_mode: analysisLimitMode,
             seconds: analysisSeconds,
             depth: analysisDepth,
@@ -2148,11 +2227,21 @@ export default function Home() {
   // Eine kurze Verzögerung verhindert unnötige Analysen beim schnellen Blättern.
   useEffect(() => {
     if (!analysisReady) return;
+    if (currentPositionTerminalMessage) {
+      setPositionAnalysis(null);
+      setPositionAnalyzing(false);
+      return;
+    }
 
     const controller = new AbortController();
 
     const timer = window.setTimeout(() => {
-      void analyzeCurrentPosition(boardFen, controller.signal);
+      void analyzeCurrentPosition(
+        boardFen,
+        analysisHistoryStartFen,
+        analysisHistoryMovesUci,
+        controller.signal
+      );
     }, 450);
 
     return () => {
@@ -2160,7 +2249,14 @@ export default function Home() {
       controller.abort();
       analysisSequence.current += 1;
     };
-  }, [boardFen, analysisReady, analyzeCurrentPosition]);
+  }, [
+    boardFen,
+    analysisReady,
+    analyzeCurrentPosition,
+    analysisHistoryStartFen,
+    analysisHistoryMovesUci,
+    currentPositionTerminalMessage,
+  ]);
 
   return (
     <main className="min-h-screen bg-[#080d18] text-slate-100">
@@ -2869,7 +2965,7 @@ export default function Home() {
                             options={{
                               position: boardFen,
                               boardOrientation: userColor,
-                              allowDragging: !pendingPromotion,
+                              allowDragging: !pendingPromotion && !currentPositionTerminalMessage,
                               showNotation: true,
                               // react-chessboard dimmt das Ursprungsstück
                               // beim Ziehen standardmäßig auf 50 % Deckkraft.
@@ -3035,6 +3131,15 @@ export default function Home() {
                       {positionAnalysisError && (
                         <p className="mt-3 text-sm text-red-400">
                           {positionAnalysisError}
+                        </p>
+                      )}
+
+                      {(currentPositionTerminalMessage || positionAnalysis?.terminal_message) && (
+                        <p
+                          role="status"
+                          className="mt-3 rounded-lg border border-amber-800/60 bg-amber-950/20 px-3 py-2 text-sm font-medium text-amber-200"
+                        >
+                          {currentPositionTerminalMessage ?? positionAnalysis?.terminal_message}
                         </p>
                       )}
 
