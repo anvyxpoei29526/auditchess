@@ -49,6 +49,8 @@ _SEQUENCE_ANALYSIS_CACHE_MAX = 2048
 
 class PositionAnalysisRequest(BaseModel):
     fen: str
+    history_start_fen: str | None = None
+    history_moves_uci: list[str] = Field(default_factory=list, max_length=160)
     limit_mode: Literal["time", "depth", "nodes"] = "time"
     seconds: float = Field(default=1.0, ge=0.1, le=30.0)
     depth: int = Field(default=24, ge=1, le=60)
@@ -141,6 +143,8 @@ def termination_from_pgn(parsed_game: chess.pgn.Game) -> str | None:
             return "checkmate"
         if final_board.is_stalemate():
             return "stalemate"
+        if final_board.is_repetition(3):
+            return "repetition"
     except Exception:
         pass
 
@@ -1519,25 +1523,126 @@ def get_games(
     ]
 
 
-@app.post("/api/analyze/position")
-def analyze_position(request: PositionAnalysisRequest):
-    """
-    Analysiert eine beliebige legale Stellung mit Stockfish.
-    Es werden keinerlei Partiedaten in der Datenbank verändert.
-    """
+def build_position_board(
+    fen: str,
+    history_start_fen: str | None = None,
+    history_moves_uci: list[str] | None = None,
+) -> chess.Board:
+    """Baut eine Stellung mit vollständigem Zugstapel für Remisregeln auf."""
     try:
-        board = chess.Board(request.fen)
+        target_board = chess.Board(fen)
     except (ValueError, TypeError) as exc:
         raise HTTPException(
             status_code=422,
             detail="Die übermittelte FEN-Stellung ist ungültig.",
         ) from exc
 
-    if not board.is_valid():
+    if not target_board.is_valid():
         raise HTTPException(
             status_code=422,
             detail="Die FEN-Stellung ist keine gültige Schachstellung.",
         )
+
+    history_moves = history_moves_uci or []
+    if history_start_fen is None:
+        if history_moves:
+            raise HTTPException(
+                status_code=422,
+                detail="Für die Zuggeschichte fehlt die Ausgangsstellung.",
+            )
+        return target_board
+
+    try:
+        board = chess.Board(history_start_fen)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="Die Ausgangsstellung der Zuggeschichte ist ungültig.",
+        ) from exc
+
+    if not board.is_valid():
+        raise HTTPException(
+            status_code=422,
+            detail="Die Ausgangsstellung der Zuggeschichte ist keine gültige Schachstellung.",
+        )
+
+    for index, uci in enumerate(history_moves, start=1):
+        try:
+            move = chess.Move.from_uci(uci)
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Der Zug {index} der Zuggeschichte hat keine gültige UCI-Notation.",
+            ) from exc
+        if move not in board.legal_moves:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Der Zug {index} der Zuggeschichte ist nicht legal.",
+            )
+        board.push(move)
+
+    if (
+        board.board_fen() != target_board.board_fen()
+        or board.turn != target_board.turn
+        or board.castling_rights != target_board.castling_rights
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Die Zuggeschichte führt nicht zur übermittelten Stellung.",
+        )
+
+    return board
+
+
+def position_terminal_status(board: chess.Board) -> str | None:
+    if board.is_checkmate():
+        return "checkmate"
+    if board.is_stalemate():
+        return "stalemate"
+    if board.is_repetition(3):
+        return "repetition"
+    if board.is_insufficient_material():
+        return "insufficient_material"
+    if board.is_seventyfive_moves():
+        return "seventyfive_moves"
+    return None
+
+
+@app.post("/api/analyze/position")
+def analyze_position(request: PositionAnalysisRequest):
+    """
+    Analysiert eine beliebige legale Stellung mit Stockfish.
+    Es werden keinerlei Partiedaten in der Datenbank verändert.
+    """
+    board = build_position_board(
+        request.fen,
+        request.history_start_fen,
+        request.history_moves_uci,
+    )
+    terminal_status = position_terminal_status(board)
+    if terminal_status is not None:
+        terminal_messages = {
+            "checkmate": "Schachmatt. Die Partie ist beendet.",
+            "stalemate": "Patt. Remis – es gibt keinen legalen Zug.",
+            "repetition": "Remis durch dreifache Stellungswiederholung.",
+            "insufficient_material": "Remis wegen unzureichenden Materials.",
+            "seventyfive_moves": "Remis nach der 75-Züge-Regel.",
+        }
+        return {
+            "fen": board.fen(),
+            "evaluation_cp_white": 0 if terminal_status != "checkmate" else None,
+            "mate_white": (
+                -1 if board.turn == chess.WHITE else 1
+            ) if terminal_status == "checkmate" else None,
+            "best_move_san": None,
+            "best_move_uci": None,
+            "pv_san": None,
+            "depth": None,
+            "nodes": None,
+            "lines": [],
+            "terminal_status": terminal_status,
+            "terminal_message": terminal_messages[terminal_status],
+        }
 
     engine_path = os.getenv(
         "STOCKFISH_PATH",
@@ -1709,7 +1814,7 @@ def analyze_position_sequence(request: PositionSequenceAnalysisRequest):
                     status_code=422,
                     detail=f"Der Zug {index + 1} ist in der übermittelten Stellung nicht legal.",
                 )
-            replay = before_board.copy(stack=False)
+            replay = before_board.copy(stack=True)
             replay.push(move)
             after_board = boards[index + 1]
             if (
@@ -1721,6 +1826,9 @@ def analyze_position_sequence(request: PositionSequenceAnalysisRequest):
                     status_code=422,
                     detail=f"Der Zug {index + 1} stimmt nicht mit der folgenden Stellung überein.",
                 )
+            # Die Folgeposition erhält den tatsächlichen Zugstapel. Nur so
+            # kann eine spätere dreifache Wiederholung erkannt werden.
+            boards[index + 1] = replay
 
     if request.limit_mode == "depth":
         search_limit = chess.engine.Limit(depth=request.depth)
@@ -1746,7 +1854,7 @@ def analyze_position_sequence(request: PositionSequenceAnalysisRequest):
             stockfish.configure({"Threads": threads, "Hash": hash_mb})
 
             for board in boards:
-                if board.is_game_over():
+                if board.is_game_over() or board.is_repetition(3):
                     if board.is_checkmate():
                         evaluation = {
                             "fen": board.fen(),
