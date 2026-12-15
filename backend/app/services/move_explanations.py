@@ -537,6 +537,11 @@ def _build_positional_explanation(
         if piece is None:
             return None
         replay.push(move)
+        moved_piece_survives = _piece_survives_reply_line(
+            after,
+            move.to_square,
+            opponent_pv,
+        )
         if (
             replay.board_fen() != after.board_fen()
             or replay.turn != after.turn
@@ -616,7 +621,7 @@ def _build_positional_explanation(
                         "ohne daß dafür ein unmittelbarer Materialgewinn nötig ist."
                     )
 
-        if piece.piece_type in {chess.KNIGHT, chess.BISHOP}:
+        if moved_piece_survives and piece.piece_type in {chess.KNIGHT, chess.BISHOP}:
             if piece.piece_type == chess.KNIGHT:
                 home_squares = (
                     {chess.B1, chess.G1}
@@ -638,7 +643,7 @@ def _build_positional_explanation(
 
         before_central = _central_control_count(before, color)
         after_central = _central_control_count(after, color)
-        if after_central > before_central:
+        if moved_piece_survives and after_central > before_central:
             parts.append(
                 f"Der Zug stärkt außerdem deine Kontrolle über das Zentrum: "
                 f"Du greifst nun {after_central} der vier zentralen Felder an, "
@@ -648,12 +653,7 @@ def _build_positional_explanation(
         if piece.piece_type == chess.ROOK:
             before_file = _rook_file_status(before, color, move.from_square)
             after_file = _rook_file_status(after, color, move.to_square)
-            rook_survives = _piece_survives_reply_line(
-                after,
-                move.to_square,
-                opponent_pv,
-            )
-            if rook_survives and after_file and after_file != before_file:
+            if moved_piece_survives and after_file and after_file != before_file:
                 parts.append(
                     f"Der Turm gelangt auf eine {after_file} Linie. "
                     "Dort versperren keine eigenen Bauern seinen Wirkungsweg."
@@ -699,13 +699,18 @@ def _build_best_alternative_reason(
         if best_piece is None:
             return None
         best_board.push(best)
+        best_piece_survives = _piece_survives_reply_line(
+            best_board,
+            best.to_square,
+            best_reply,
+        )
         actual_board = before.copy(stack=False)
         actual_board.push(played)
         best_reply = list(best_pv[1:])
         side_prefix = f"{move_number}." if mover_is_white else f"{move_number}..."
         reasons: list[str] = []
 
-        if best_piece.piece_type in {chess.KNIGHT, chess.BISHOP}:
+        if best_piece_survives and best_piece.piece_type in {chess.KNIGHT, chess.BISHOP}:
             home_squares = (
                 {chess.B1, chess.G1} if before.turn == chess.WHITE
                 else {chess.B8, chess.G8}
@@ -761,7 +766,7 @@ def _build_best_alternative_reason(
         # als der tatsächlich gespielte Zug.
         best_central = _central_control_count(best_board, before.turn)
         actual_central = _central_control_count(actual_board, before.turn)
-        if best_central > actual_central:
+        if best_piece_survives and best_central > actual_central:
             reasons.append(
                 f"Zug {best_san} kontrolliert danach {best_central} der vier "
                 f"zentralen Felder statt {actual_central} nach {played_move_san}."
