@@ -117,12 +117,11 @@ def _piece_loss_explanation(
         piece_name = PIECE_NAMES[capture["victim_type"]]
         square_name = capture["victim_square"]
         capture_san = capture["capture_san"]
-        attacker_board = before if before.piece_at(square) == victim else after
-        attackers = (
-            attacker_board.attackers(not mover, square)
-            if victim is not None
-            else set()
-        )
+        before_attackers = before.attackers(not mover, square)
+        after_attackers = after.attackers(not mover, square)
+        was_already_attacked = bool(before_attackers)
+        attacker_board = before if was_already_attacked else after
+        attackers = before_attackers or after_attackers
 
         attack_detail = ""
         if attackers:
@@ -140,7 +139,7 @@ def _piece_loss_explanation(
                 attacker_name = PIECE_NAMES[attacker_piece.piece_type]
                 attack_detail = (
                     f"Der {piece_name} auf {square_name} "
-                    f"{'stand bereits' if attacker_board is before else 'steht'} "
+                    f"{'stand bereits' if was_already_attacked else 'steht nach dem Zug'} "
                     f"im Angriff des gegnerischen {attacker_name} auf "
                     f"{chess.square_name(attacker_square)}. "
                 )
