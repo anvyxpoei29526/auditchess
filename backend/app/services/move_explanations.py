@@ -82,6 +82,55 @@ def _piece_survives_reply_line(
     )
 
 
+def _best_move_piece_is_captured(
+    before_fen: str,
+    best_pv: list[chess.Move] | None,
+) -> bool:
+    """Prüft, ob der im Kandidatenzug bewegte Stein in dessen PV geschlagen wird."""
+    if not best_pv or len(best_pv) < 2:
+        return False
+
+    try:
+        board = chess.Board(before_fen)
+        best_move = best_pv[0]
+        if not board.is_valid() or best_move not in board.legal_moves:
+            return False
+
+        tracked_piece = board.piece_at(best_move.from_square)
+        if tracked_piece is None:
+            return False
+
+        board.push(best_move)
+        tracked_square = best_move.to_square
+
+        for reply in best_pv[1:]:
+            if reply not in board.legal_moves:
+                return False
+            if (
+                board.is_capture(reply)
+                and _capture_square(board, reply) == tracked_square
+            ):
+                return True
+
+            if board.is_castling(reply):
+                rank = chess.square_rank(reply.from_square)
+                king_side = reply.to_square > reply.from_square
+                rook_from = chess.square(7 if king_side else 0, rank)
+                rook_to = chess.square(5 if king_side else 3, rank)
+                if tracked_square == rook_from:
+                    tracked_square = rook_to
+            elif reply.from_square == tracked_square:
+                tracked_square = reply.to_square
+
+            board.push(reply)
+            if board.piece_at(tracked_square) != tracked_piece:
+                return False
+
+        return False
+    except (ValueError, TypeError, IndexError):
+        return False
+
+
 def _piece_loss_explanation(
     *,
     before_fen: str,
@@ -1220,11 +1269,18 @@ def build_move_explanation(
     if alternative:
         parts.append(alternative)
     elif best_move_san and best_move_san != played_move_san:
-        parts.append(
-            f"Stockfish bevorzugt {side_prefix} {best_move_san}. "
-            "Der konkrete strategische Vorteil läßt sich aus der "
-            "berechneten Hauptvariante hier nicht eindeutig isolieren."
-        )
+        if _best_move_piece_is_captured(before_fen, best_pv):
+            parts.append(
+                f"Stockfish bevorzugt stattdessen {side_prefix} {best_move_san}. "
+                "Auch dieser Kandidatenzug führt in der berechneten Folge "
+                "zum Verlust der gezogenen Figur."
+            )
+        else:
+            parts.append(
+                f"Stockfish bevorzugt {side_prefix} {best_move_san}. "
+                "Der konkrete strategische Vorteil läßt sich aus der "
+                "berechneten Hauptvariante hier nicht eindeutig isolieren."
+            )
     else:
         parts.append(f"Nach {played} verschlechtert sich deine Stellung deutlich.")
 
