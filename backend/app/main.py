@@ -165,7 +165,7 @@ def extract_pgn_clock_snapshots(pgn_text: str | None) -> dict[int, dict[str, flo
     snapshots: dict[int, dict[str, float | None]] = {}
     white_seconds = None
     black_seconds = None
-    clock_pattern = re.compile(r"\\[%clk\\s+([0-9]+(?::[0-5]?\\d){1,2}(?:\\.\\d+)?)\\]")
+    clock_pattern = re.compile(r"\[%clk\s+([0-9]+(?::[0-5]?\d){1,2}(?:\.\d+)?)\]")
 
     for ply, node in enumerate(parsed_game.mainline(), start=1):
         match = clock_pattern.search(node.comment or "")
