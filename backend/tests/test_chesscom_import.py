@@ -1,5 +1,7 @@
 import io
 import unittest
+from datetime import datetime, timezone
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import chess
@@ -10,6 +12,7 @@ from app.main import (
     build_position_board,
     chesscom_player_name_variants,
     fetch_chesscom_archives,
+    game_summary,
     normalize_chesscom_username,
     position_terminal_status,
     termination_from_pgn,
@@ -32,6 +35,39 @@ class ChessDrawDetectionTests(unittest.TestCase):
         parsed_game = chess.pgn.read_game(io.StringIO(pgn_text))
         self.assertIsNotNone(parsed_game)
         self.assertEqual(termination_from_pgn(parsed_game), "repetition")
+
+    def test_game_summary_replaces_legacy_normal_termination_with_repetition(self):
+        pgn_text = """[Event "Repetition test"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "White"]
+[Black "Black"]
+[Result "1/2-1/2"]
+[Termination "normal"]
+
+1. Nf3 Nf6 2. Ng1 Ng8 3. Nf3 Nf6 4. Ng1 Ng8 1/2-1/2
+"""
+        game = SimpleNamespace(
+            id=1,
+            white="White",
+            black="Black",
+            result="1/2-1/2",
+            termination="normal",
+            pgn_text=pgn_text,
+            event=None,
+            game_date=None,
+            eco=None,
+            opening=None,
+            status="completed",
+            progress_plies=8,
+            total_plies=8,
+            analysis_error=None,
+            source=None,
+            source_username=None,
+            created_at=datetime.now(timezone.utc),
+        )
+        self.assertEqual(game_summary(game)["termination"], "repetition")
 
     def test_position_analysis_replays_history_to_detect_threefold_repetition(self):
         moves_uci = [
