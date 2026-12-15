@@ -327,11 +327,15 @@ def get_queue():
 
 def game_summary(game: Game):
     termination = game.termination
-    if not termination and game.pgn_text:
+    # Ältere Importe können nur "normal" oder "unterminated" gespeichert
+    # haben. Den tatsächlichen Endgrund nachträglich aus der PGN ableiten.
+    if game.pgn_text and termination in {None, "normal", "unterminated"}:
         try:
             parsed_game = chess.pgn.read_game(io.StringIO(game.pgn_text))
             if parsed_game is not None and not parsed_game.errors:
-                termination = termination_from_pgn(parsed_game)
+                inferred_termination = termination_from_pgn(parsed_game)
+                if inferred_termination:
+                    termination = inferred_termination
         except Exception:
             pass
 
