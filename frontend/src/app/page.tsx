@@ -1967,6 +1967,19 @@ export default function Home() {
     displayEvaluationCp,
     displayMateWhite
   );
+  // Die untere Hälfte der Bewertungsleiste gehört stets der Farbe,
+  // die auch auf dem Brett unten steht.
+  const bottomSidePercent = userColor === "white"
+    ? whitePercent
+    : 100 - whitePercent;
+  const bottomSideClass = userColor === "white"
+    ? "bg-slate-100"
+    : "bg-slate-950";
+  const topSideClass = userColor === "white"
+    ? "bg-slate-950"
+    : "bg-slate-100";
+  const topSideLabel = userColor === "white" ? "S" : "W";
+  const bottomSideLabel = userColor === "white" ? "W" : "S";
 
   const evaluationLabel =
     displayEvaluationCp === null && displayMateWhite === null
@@ -2817,32 +2830,37 @@ export default function Home() {
                       </div>
 
                       <div className="mx-auto flex w-full max-w-[640px] items-stretch gap-2">
-                        {/* Schmale Bewertungsleiste: Schwarz oben, Weiß unten. */}
+                        {/* Die Bewertungsleiste folgt der Brettausrichtung: eigene Farbe unten. */}
                         <div
                           className="flex w-8 shrink-0 flex-col items-center gap-1 self-stretch"
-                          aria-label={`Stellungsbewertung aus weißer Sicht: ${evaluationLabel}`}
+                          aria-label={`Bewertungsleiste: oben ${topSideLabel}, unten ${bottomSideLabel}; Weiß ${evaluationLabel}, Schwarz ${blackEvaluationLabel}`}
                         >
                           <span className="whitespace-nowrap text-[9px] font-semibold text-slate-300">
                             {evaluationLabel}
                           </span>
 
+                          <span className="text-[8px] leading-none text-slate-400">
+                            {topSideLabel}
+                          </span>
                           <div
-                            className="relative w-3 min-h-0 flex-1 overflow-hidden rounded-sm border border-slate-600 bg-slate-950"
-                            title={`Bewertung: ${evaluationLabel}`}
+                            className={`relative w-3 min-h-0 flex-1 overflow-hidden rounded-sm border border-slate-600 ${topSideClass}`}
+                            title={`Weiß: ${evaluationLabel} · Schwarz: ${blackEvaluationLabel}`}
                           >
                             <div
-                              className="absolute inset-x-0 bottom-0 bg-slate-100 transition-all duration-300"
-                              style={{ height: `${whitePercent}%` }}
+                              className={`absolute inset-x-0 bottom-0 transition-all duration-300 ${bottomSideClass}`}
+                              style={{ height: `${bottomSidePercent}%` }}
                             />
                             {displayMateWhite === null && (
                               <div
                                 className="absolute inset-x-0 border-t-2 border-emerald-400"
-                                style={{ top: `${100 - whitePercent}%` }}
+                                style={{ top: `${100 - bottomSidePercent}%` }}
                               />
                             )}
                           </div>
 
-                          <span className="text-[8px] text-slate-400">W</span>
+                          <span className="text-[8px] leading-none text-slate-400">
+                            {bottomSideLabel}
+                          </span>
                         </div>
 
                         <div className="min-w-0 w-full max-w-[560px] flex-1">
