@@ -176,6 +176,22 @@ class MoveClassificationTests(unittest.TestCase):
 
                 self.assertEqual(result, expected)
 
+    def test_black_move_from_white_plus_080_to_plus_171_is_an_inaccuracy(self):
+        # Scores are stored from White's perspective. If Black moves and
+        # White's score rises from +0.80 to +1.71, Black has worsened by 0.91.
+        result = classify_move(
+            loss_cp=91,
+            played_move="e7e5",
+            best_move="b8c6",
+            before_cp=80,
+            after_cp=171,
+            before_fen=chess.STARTING_FEN,
+            mover_is_white=False,
+            book_dir=self.book_dir,
+        )
+
+        self.assertEqual(result, "inaccuracy")
+
     def test_large_fallback_loss_without_position_proof_is_not_blunder(self):
         result = classify_move(
             loss_cp=300,
