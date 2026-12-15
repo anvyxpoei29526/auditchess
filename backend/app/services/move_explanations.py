@@ -1108,6 +1108,33 @@ def build_move_explanation(
         else None
     )
 
+    piece_loss, material_delta = (None, None)
+    if classification in {"mistake", "blunder"}:
+        piece_loss, material_delta = _piece_loss_explanation(
+            before_fen=before_fen,
+            after_fen=after_fen,
+            played_move_uci=played_move_uci,
+            mover_is_white=mover_is_white,
+            opponent_pv=opponent_pv,
+        )
+        if piece_loss:
+            side_prefix = f"{move_number}." if mover_is_white else f"{move_number}..."
+            parts = [piece_loss]
+            if best_move_san and best_move_san != played_move_san:
+                parts.append(
+                    f"Stockfish bevorzugt stattdessen {side_prefix} {best_move_san}."
+                )
+            if (
+                before_cp_for_mover is not None
+                and after_cp_for_mover is not None
+            ):
+                parts.append(
+                    f"Die Bewertung aus deiner Sicht fällt von etwa "
+                    f"{_format_signed_pawns(before_cp_for_mover)} auf "
+                    f"{_format_signed_pawns(after_cp_for_mover)} Bauern."
+                )
+            return " ".join(parts)
+
     if classification not in {"mistake", "blunder"}:
         has_measurable_eval_loss = (
             before_cp_for_mover is not None
@@ -1196,37 +1223,13 @@ def build_move_explanation(
         parts.append(detail)
         return " ".join(parts)
 
-    piece_loss, material_delta = _piece_loss_explanation(
-        before_fen=before_fen,
-        after_fen=after_fen,
-        played_move_uci=played_move_uci,
-        mover_is_white=mover_is_white,
-        opponent_pv=opponent_pv,
-    )
-
-    if piece_loss:
-        parts.append(piece_loss)
-        if alternative:
-            parts.append(alternative)
-    elif material_delta is not None and material_delta <= -100:
+    if material_delta is not None and material_delta <= -100:
         material_amount = _format_pawns(material_delta)
-        if capture:
-            piece_name = PIECE_NAMES[capture["victim_type"]]
-            article = "deine" if capture["victim_type"] == chess.QUEEN else "deinen"
-            parts.append(
-                f"Nach {played} schlägt der Gegner in der berechneten "
-                f"Hauptvariante mit {capture['capture_san']} {article} "
-                f"{piece_name} auf {capture['victim_square']}. Der schlagende "
-                f"Stein bleibt in dieser Hauptvariante auf dem Brett; du "
-                f"bleibst insgesamt ungefähr {material_amount} Bauern an "
-                "Material zurück."
-            )
-        else:
-            parts.append(
-                f"Die nachgespielte Engine-Hauptvariante endet mit einem "
-                f"Materialnachteil von ungefähr {material_amount} Bauern. "
-                "Die genaue Abwicklung ist in der angezeigten Zugfolge zu sehen."
-            )
+        parts.append(
+            f"Die nachgespielte Engine-Hauptvariante endet mit einem "
+            f"Netto-Materialnachteil von ungefähr {material_amount} Bauern. "
+            "Die genaue Abwicklung ist in der angezeigten Zugfolge zu sehen."
+        )
     else:
         reply = opponent_best_move_san
         if reply:
