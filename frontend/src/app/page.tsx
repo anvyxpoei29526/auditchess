@@ -1586,6 +1586,28 @@ export default function Home() {
       : `${formatEvaluation(nextMove.evaluation_before_cp, nextMove.mate_before_white)} → ${formatEvaluation(nextMove.evaluation_after_cp, nextMove.mate_after_white)}`
     : null;
 
+  // Die Engine speichert Bewertungen stets aus weißer Sicht. Für Schwarz
+  // wird derselbe Wert mit umgekehrtem Vorzeichen gezeigt.
+  const blackEvaluationLabel = formatEvaluation(
+    displayEvaluationCp === null ? null : -displayEvaluationCp,
+    displayMateWhite === null ? null : -displayMateWhite
+  );
+  const ownEvaluationLabel = userColor === "white"
+    ? evaluationLabel
+    : blackEvaluationLabel;
+
+  // Bewertungsänderung des gerade ausgewählten Zuges aus Sicht des Spielers,
+  // der diesen Zug ausgeführt hat. Ein Minus bedeutet eine Verschlechterung.
+  const selectedMoveEvalDelta =
+    selectedMove &&
+    selectedMove.evaluation_before_cp !== null &&
+    selectedMove.evaluation_after_cp !== null
+      ? (
+          (selectedMove.evaluation_after_cp - selectedMove.evaluation_before_cp) *
+          (selectedMove.color === "white" ? 1 : -1)
+        ) / 100
+      : null;
+
   const currentFen =
     selectedPly === 0
       ? (moves[0]?.fen_before ?? START_FEN)
@@ -2751,13 +2773,27 @@ export default function Home() {
 
                     <div className="rounded-2xl border border-slate-800 bg-[#111b2b] p-3 sm:p-4">
 
-                      <div className="mb-3 flex items-center justify-between">
-                        <h3 className="font-semibold">
-                          Spielposition
-                        </h3>
-                        <span className="text-xs text-slate-400">
-                          {selectedPly} / {moves.length} Halbzüge
-                        </span>
+                      <div className="mb-3">
+                        <div className="flex items-center justify-between gap-3">
+                          <h3 className="font-semibold">
+                            Spielposition
+                          </h3>
+                          <span className="text-xs text-slate-400">
+                            {selectedPly} / {moves.length} Halbzüge
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[10px] leading-4 text-slate-400">
+                          Weiß {evaluationLabel} · Schwarz {blackEvaluationLabel} · Deine Sicht {ownEvaluationLabel}
+                        </p>
+                        {selectedMove && selectedMoveEvalDelta !== null && (
+                          <p className="mt-1 text-[10px] leading-4 text-slate-400">
+                            {selectedMove.move_number}{selectedMove.color === "white" ? "." : "..."} {selectedMove.san}:{" "}
+                            <span className={selectedMoveEvalDelta < 0 ? "font-semibold text-red-400" : "font-semibold text-emerald-400"}>
+                              {selectedMoveEvalDelta > 0 ? "+" : ""}{selectedMoveEvalDelta.toFixed(2)} Bauern aus Sicht von {selectedMove.color === "white" ? "Weiß" : "Schwarz"}
+                            </span>
+                            {" · "}{classificationLabel(selectedMove.classification)}
+                          </p>
+                        )}
                       </div>
 
                       <div className="mx-auto flex w-full max-w-[640px] items-stretch gap-2">
@@ -3031,7 +3067,7 @@ export default function Home() {
 
                         {!isFreeAnalysis && nextMove && (
                           <span className="text-slate-400">
-                            Nächster Zug {nextMove.san}:{" "}
+                            Nächster Zug {nextMove.san} ({nextMove.color === "white" ? "Weiß" : "Schwarz"}):{" "}
                             <strong className={
                               nextMoveEvalDelta === null
                                 ? "text-slate-300"
