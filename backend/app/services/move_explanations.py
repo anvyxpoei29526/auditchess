@@ -169,8 +169,8 @@ def _piece_loss_explanation(
         )
         if material_delta is not None and material_delta <= -100:
             loss_part += (
-                f" Die geprüfte Folge ergibt insgesamt einen Nettoverlust "
-                f"von etwa {_format_pawns(material_delta)} Bauern Material."
+                f" Die gesamte Folge kostet dich netto etwa "
+                f"{_format_pawns(material_delta)} Bauern an Material."
             )
         return attack_detail + move_part + capture_part + " " + loss_part, material_delta
     except (ValueError, TypeError, IndexError, KeyError):
