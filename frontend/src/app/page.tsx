@@ -2815,9 +2815,6 @@ export default function Home() {
                             {selectedPly} / {moves.length} Halbzüge
                           </span>
                         </div>
-                        <p className="mt-1 text-[10px] leading-4 text-slate-400">
-                          Weiß {evaluationLabel} · Schwarz {blackEvaluationLabel} · Deine Sicht {ownEvaluationLabel}
-                        </p>
                         {selectedMove && selectedMoveEvalDelta !== null && (
                           <p className="mt-1 text-[10px] leading-4 text-slate-400">
                             {selectedMove.move_number}{selectedMove.color === "white" ? "." : "..."} {selectedMove.san}:{" "}
