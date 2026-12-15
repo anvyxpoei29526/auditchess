@@ -1703,7 +1703,7 @@ export default function Home() {
       : (selectedMove?.classification ?? null);
 
   const boardAnnotationArrows: BoardAnnotationArrow[] = [];
-  if (analysisFen === null && selectedMove) {
+  if (analysisFen === null && selectedMove && !currentPositionTerminalMessage) {
     const seenArrows = new Set<string>();
     const addBoardArrow = (
       from: string | null | undefined,
