@@ -1586,16 +1586,6 @@ export default function Home() {
       : `${formatEvaluation(nextMove.evaluation_before_cp, nextMove.mate_before_white)} → ${formatEvaluation(nextMove.evaluation_after_cp, nextMove.mate_after_white)}`
     : null;
 
-  // Die Engine speichert Bewertungen stets aus weißer Sicht. Für Schwarz
-  // wird derselbe Wert mit umgekehrtem Vorzeichen gezeigt.
-  const blackEvaluationLabel = formatEvaluation(
-    displayEvaluationCp === null ? null : -displayEvaluationCp,
-    displayMateWhite === null ? null : -displayMateWhite
-  );
-  const ownEvaluationLabel = userColor === "white"
-    ? evaluationLabel
-    : blackEvaluationLabel;
-
   // Bewertungsänderung des gerade ausgewählten Zuges aus Sicht des Spielers,
   // der diesen Zug ausgeführt hat. Ein Minus bedeutet eine Verschlechterung.
   const selectedMoveEvalDelta =
@@ -1962,6 +1952,16 @@ export default function Home() {
     displayEvaluationCp === null && displayMateWhite === null
       ? "–"
       : formatEvaluation(displayEvaluationCp, displayMateWhite);
+
+  // Die Engine speichert Bewertungen stets aus weißer Sicht. Für Schwarz
+  // wird derselbe Wert mit umgekehrtem Vorzeichen gezeigt.
+  const blackEvaluationLabel = formatEvaluation(
+    displayEvaluationCp === null ? null : -displayEvaluationCp,
+    displayMateWhite === null ? null : -displayMateWhite
+  );
+  const ownEvaluationLabel = userColor === "white"
+    ? evaluationLabel
+    : blackEvaluationLabel;
 
   const analysisReady = selectedGame?.status === "completed";
   const isFreeAnalysis = analysisFen !== null;
