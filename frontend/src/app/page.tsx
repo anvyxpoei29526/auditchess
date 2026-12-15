@@ -1015,6 +1015,8 @@ export default function Home() {
   const [chessComImportedGames, setChessComImportedGames] = useState(0);
   const [chessComBusy, setChessComBusy] = useState<"import" | "refresh" | null>(null);
   const [reanalyzingGame, setReanalyzingGame] = useState(false);
+  const [retryingFailedAnalyses, setRetryingFailedAnalyses] = useState(false);
+  const [failedGameCount, setFailedGameCount] = useState(0);
   const [selectedGameReloadKey, setSelectedGameReloadKey] = useState(0);
 
   const fileInput = useRef<HTMLInputElement>(null);
@@ -1105,9 +1107,14 @@ export default function Home() {
     const requestId = ++gameListRequestSequenceRef.current;
     const player = gameNameFilterRef.current.trim();
     const query = player ? `?player=${encodeURIComponent(player)}` : "";
-    const response = await fetch(`${API}/api/games${query}`, {
-      cache: "no-store",
-    });
+    const [response, failedCountResponse] = await Promise.all([
+      fetch(`${API}/api/games${query}`, {
+        cache: "no-store",
+      }),
+      fetch(`${API}/api/games/failed-count`, {
+        cache: "no-store",
+      }).catch(() => null),
+    ]);
 
     if (!response.ok) {
       throw new Error("Partien konnten nicht geladen werden.");
@@ -1116,6 +1123,18 @@ export default function Home() {
     const data: Game[] = await response.json();
     if (requestId === gameListRequestSequenceRef.current) {
       setGames(data);
+      if (failedCountResponse?.ok) {
+        try {
+          const countData = await failedCountResponse.json();
+          setFailedGameCount(
+            Number.isFinite(Number(countData.failed_count))
+              ? Math.max(0, Number(countData.failed_count))
+              : 0
+          );
+        } catch {
+          // Die Partienliste bleibt auch ohne Zählerantwort verfügbar.
+        }
+      }
     }
 
     return data;
@@ -1615,6 +1634,69 @@ export default function Home() {
       );
     } finally {
       setReanalyzingGame(false);
+    }
+  }
+
+  async function handleRetryFailedAnalyses() {
+    setError("");
+    setSuccess("");
+    setRetryingFailedAnalyses(true);
+
+    try {
+      const response = await fetch(`${API}/api/games/retry-failed`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          limit_mode: analysisLimitMode,
+          seconds: analysisSeconds,
+          depth: analysisDepth,
+          nodes: analysisNodes,
+          multipv: analysisMultiPv,
+        }),
+      });
+      const result = await response.json();
+
+      if (!response.ok) {
+        const detail =
+          typeof result.detail === "string"
+            ? result.detail
+            : result.detail?.message;
+        throw new Error(detail || "Die fehlgeschlagenen Analysen konnten nicht neu gestartet werden.");
+      }
+
+      await refreshGames();
+
+      const restartedIds: number[] = Array.isArray(result.game_ids)
+        ? result.game_ids.map(Number)
+        : [];
+      if (selectedGameId !== null && restartedIds.includes(selectedGameId)) {
+        setSelectedGame((current) =>
+          current
+            ? {
+                ...current,
+                status: "queued",
+                progress_plies: 0,
+                analysis_error: null,
+              }
+            : current
+        );
+        setSelectedGameReloadKey((key) => key + 1);
+      }
+
+      setSuccess(
+        result.message ||
+          `${Number(result.queued_count ?? 0)} fehlgeschlagene Analyse(n) erneut eingereiht.`
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Die fehlgeschlagenen Analysen konnten nicht neu gestartet werden."
+      );
+    } finally {
+      setRetryingFailedAnalyses(false);
     }
   }
 
@@ -2573,6 +2655,31 @@ export default function Home() {
                   Aktualisieren
                 </button>
               </div>
+
+              {failedGameCount > 0 && (
+                <div className="mt-3 rounded-xl border border-red-900/70 bg-red-950/20 p-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-red-200">
+                        {failedGameCount} fehlgeschlagene Analyse(n)
+                      </p>
+                      <p className="mt-1 text-[10px] leading-4 text-slate-400">
+                        Nur fehlgeschlagene Partien werden erneut eingereiht.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleRetryFailedAnalyses()}
+                      disabled={retryingFailedAnalyses || loading || gameFilterLoading}
+                      className="shrink-0 rounded-lg border border-red-800 bg-red-950/50 px-3 py-2 text-[11px] font-semibold text-red-100 transition hover:border-red-600 hover:bg-red-950 disabled:cursor-wait disabled:opacity-50"
+                    >
+                      {retryingFailedAnalyses
+                        ? "Wird eingereiht ..."
+                        : "Alle neu starten"}
+                    </button>
+                  </div>
+                </div>
+              )}
 
               <div className="mt-4">
                 <label
