@@ -574,6 +574,18 @@ class MoveClassificationTests(unittest.TestCase):
 
         self.assertEqual(result, "missed_mate")
 
+    def test_opponents_forced_mate_still_counts_as_missed_mate(self):
+        result = classify_move(
+            loss_cp=100,
+            played_move="a2a3",
+            best_move="b2b3",
+            before_mate=3,
+            after_mate=-2,
+            book_dir=self.book_dir,
+        )
+
+        self.assertEqual(result, "missed_mate")
+
     def test_longer_forced_mate_is_not_classified_as_missed_mate(self):
         # A player overlooks mate in 8 but chooses a promotion line that
         # still forces mate, albeit in more moves.
