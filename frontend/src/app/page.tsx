@@ -920,6 +920,21 @@ function moveIconFile(classification: string | null): string | null {
 }
 
 export default function Home() {
+  const [currentTime, setCurrentTime] = useState("");
+
+  useEffect(() => {
+    const formatter = new Intl.DateTimeFormat("de-AT", {
+      timeZone: "Europe/Vienna",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    const updateTime = () => setCurrentTime(formatter.format(new Date()));
+
+    updateTime();
+    const interval = window.setInterval(updateTime, 30_000);
+    return () => window.clearInterval(interval);
+  }, []);
+
   const [games, setGames] = useState<Game[]>([]);
   const [visibleGamesCount, setVisibleGamesCount] = useState(10);
   const [gameNameFilter, setGameNameFilter] = useState("");
@@ -2320,8 +2335,14 @@ export default function Home() {
             >
               Sandbox
             </a>
-            <div className="rounded-full border border-emerald-800 px-4 py-2 text-xs text-emerald-400">
-              LOCAL ANALYSIS
+            <div className="flex items-center gap-2 rounded-full border border-emerald-800 px-3 py-2 text-xs text-emerald-400">
+              <span>LOCAL ANALYSIS</span>
+              <span
+                aria-label={currentTime ? `Uhrzeit in Wien: ${currentTime}` : "Uhrzeit in Wien"}
+                className="border-l border-emerald-800 pl-2 font-semibold tabular-nums text-emerald-200"
+              >
+                {currentTime || "--:--"}
+              </span>
             </div>
           </div>
         </div>
