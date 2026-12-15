@@ -3012,13 +3012,19 @@ export default function Home() {
 
                       <div className="mb-3 grid grid-cols-2 gap-2" aria-label="Verbleibende Bedenkzeit">
                         <div className="rounded-lg border border-slate-700 bg-slate-950/70 px-3 py-2">
-                          <div className="text-[10px] font-medium uppercase tracking-wide text-slate-400">Weiß</div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate text-[10px] font-medium text-slate-300" title={selectedGame?.white ?? "Weiß"}>{selectedGame?.white ?? "Weiß"}</span>
+                            <span className="shrink-0 text-[9px] uppercase tracking-wide text-slate-500">Weiß</span>
+                          </div>
                           <div className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-slate-100">
                             {formatClockTime(clockSnapshotMove?.clock_white_seconds)}
                           </div>
                         </div>
                         <div className="rounded-lg border border-slate-700 bg-slate-950/70 px-3 py-2">
-                          <div className="text-[10px] font-medium uppercase tracking-wide text-slate-400">Schwarz</div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate text-[10px] font-medium text-slate-300" title={selectedGame?.black ?? "Schwarz"}>{selectedGame?.black ?? "Schwarz"}</span>
+                            <span className="shrink-0 text-[9px] uppercase tracking-wide text-slate-500">Schwarz</span>
+                          </div>
                           <div className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-slate-100">
                             {formatClockTime(clockSnapshotMove?.clock_black_seconds)}
                           </div>
