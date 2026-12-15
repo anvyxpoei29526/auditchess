@@ -132,6 +132,59 @@ def normalize_termination(value: str | None) -> str | None:
     return raw[:80]
 
 
+def parse_pgn_clock_seconds(value: str) -> float | None:
+    try:
+        parts = [float(part) for part in value.strip().split(":")]
+        if len(parts) == 3:
+            hours, minutes, seconds = parts
+            if minutes >= 60 or seconds >= 60:
+                return None
+            return hours * 3600 + minutes * 60 + seconds
+        if len(parts) == 2:
+            minutes, seconds = parts
+            if seconds >= 60:
+                return None
+            return minutes * 60 + seconds
+    except (TypeError, ValueError):
+        return None
+    return None
+
+
+def extract_pgn_clock_snapshots(pgn_text: str | None) -> dict[int, dict[str, float | None]]:
+    """Liefert den zuletzt bekannten Reststand beider Uhren nach jedem Halbzug."""
+    if not pgn_text or not pgn_text.strip():
+        return {}
+
+    try:
+        parsed_game = chess.pgn.read_game(io.StringIO(pgn_text))
+    except Exception:
+        return {}
+    if parsed_game is None or parsed_game.errors:
+        return {}
+
+    snapshots: dict[int, dict[str, float | None]] = {}
+    white_seconds = None
+    black_seconds = None
+    clock_pattern = re.compile(r"\\[%clk\\s+([0-9]+(?::[0-5]?\\d){1,2}(?:\\.\\d+)?)\\]")
+
+    for ply, node in enumerate(parsed_game.mainline(), start=1):
+        match = clock_pattern.search(node.comment or "")
+        if match and node.parent is not None:
+            seconds = parse_pgn_clock_seconds(match.group(1))
+            if seconds is not None:
+                if node.parent.board().turn == chess.WHITE:
+                    white_seconds = seconds
+                else:
+                    black_seconds = seconds
+
+        snapshots[ply] = {
+            "clock_white_seconds": white_seconds,
+            "clock_black_seconds": black_seconds,
+        }
+
+    return snapshots
+
+
 def termination_from_pgn(parsed_game: chess.pgn.Game) -> str | None:
     termination = normalize_termination(parsed_game.headers.get("Termination"))
     if termination and termination not in {"normal", "unterminated"}:
@@ -2420,6 +2473,7 @@ def get_game(
         explanations_by_move[move.id] = explanation
 
     findings_by_move = {}
+    clock_snapshots = extract_pgn_clock_snapshots(game.pgn_text)
 
     if moves:
         findings = (
@@ -2462,6 +2516,8 @@ def get_game(
                 "uci": move.uci,
                 "fen_before": move.fen_before,
                 "fen_after": move.fen_after,
+                "clock_white_seconds": clock_snapshots.get(move.ply, {}).get("clock_white_seconds"),
+                "clock_black_seconds": clock_snapshots.get(move.ply, {}).get("clock_black_seconds"),
                 "best_move_san": move.best_move_san,
                 "best_move_uci": move.best_move_uci,
                 "evaluation_before_cp": move.evaluation_before_cp,
