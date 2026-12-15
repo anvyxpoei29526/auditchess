@@ -344,6 +344,87 @@ class MoveExplanationTests(unittest.TestCase):
         self.assertIn("hält die Mattdrohung aufrecht", explanation)
 
 
+    def test_blunder_explains_a_knight_left_under_a_pawn_attack(self):
+        before_fen = "6k1/2p5/8/n7/1P6/8/8/6K1 b - - 0 16"
+        before = chess.Board(before_fen)
+        played = chess.Move.from_uci("c7c6")
+        self.assertIn(played, before.legal_moves)
+
+        after = before.copy(stack=False)
+        after.push(played)
+        reply = chess.Move.from_uci("b4a5")
+        self.assertIn(reply, after.legal_moves)
+
+        explanation = build_move_explanation(
+            classification="blunder",
+            before_fen=before_fen,
+            after_fen=after.fen(),
+            move_number=16,
+            mover_is_white=False,
+            played_move_uci=played.uci(),
+            played_move_san="c6",
+            best_move_san="Rxe2",
+            opponent_best_move_san="bxa5",
+            opponent_pv=[reply],
+            opponent_pv_san="bxa5",
+            before_cp_for_mover=720,
+            after_cp_for_mover=140,
+            before_mate_for_mover=None,
+            after_mate_for_mover=None,
+        )
+
+        self.assertIsNotNone(explanation)
+        self.assertIn("Springer auf a5 stand bereits", explanation)
+        self.assertIn("gegnerischen Bauern auf b4", explanation)
+        self.assertIn("läßt du ihn auf diesem Feld stehen", explanation)
+        self.assertIn("bxa5", explanation)
+        self.assertIn("kostet dich einen Springer", explanation)
+        self.assertNotIn("Turm gelangt", explanation)
+        self.assertNotIn("offene Linie", explanation)
+
+    def test_best_rook_move_is_not_described_as_active_when_pv_captures_it(self):
+        before_fen = "r6k/p7/8/8/8/8/8/4R2K b - - 0 1"
+        before = chess.Board(before_fen)
+        played = chess.Move.from_uci("a7a6")
+        best = chess.Move.from_uci("a8e8")
+        self.assertIn(played, before.legal_moves)
+        self.assertIn(best, before.legal_moves)
+
+        after = before.copy(stack=False)
+        after.push(played)
+        actual_reply = chess.Move.from_uci("e1e2")
+        self.assertIn(actual_reply, after.legal_moves)
+
+        best_board = before.copy(stack=False)
+        best_board.push(best)
+        rook_capture = chess.Move.from_uci("e1e8")
+        self.assertIn(rook_capture, best_board.legal_moves)
+
+        explanation = build_move_explanation(
+            classification="blunder",
+            before_fen=before_fen,
+            after_fen=after.fen(),
+            move_number=1,
+            mover_is_white=False,
+            played_move_uci=played.uci(),
+            played_move_san="a6",
+            best_move_san="Re8",
+            opponent_best_move_san="Re2",
+            opponent_pv=[actual_reply],
+            opponent_pv_san="Re2",
+            before_cp_for_mover=0,
+            after_cp_for_mover=-300,
+            before_mate_for_mover=None,
+            after_mate_for_mover=None,
+            best_pv=[best, rook_capture],
+            best_pv_san="Re8 Rxe8",
+        )
+
+        self.assertIsNotNone(explanation)
+        self.assertIn("Stockfish bevorzugt stattdessen 1... Re8", explanation)
+        self.assertNotIn("offene Linie", explanation)
+        self.assertNotIn("greift den Turm", explanation)
+
     def test_ordinary_move_does_not_get_a_blunder_explanation(self):
         explanation = build_move_explanation(
             classification="good",
