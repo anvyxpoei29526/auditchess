@@ -2835,8 +2835,11 @@ export default function Home() {
                           className="flex w-8 shrink-0 flex-col items-center gap-1 self-stretch"
                           aria-label={`Bewertungsleiste: oben ${topSideLabel}, unten ${bottomSideLabel}; Weiß ${evaluationLabel}, Schwarz ${blackEvaluationLabel}`}
                         >
-                          <span className="whitespace-nowrap text-[9px] font-semibold text-slate-300">
-                            {evaluationLabel}
+                          <span
+                            className="whitespace-nowrap text-[9px] font-semibold text-slate-300"
+                            title={`Bewertung aus Deiner Sicht: ${ownEvaluationLabel}`}
+                          >
+                            {ownEvaluationLabel}
                           </span>
 
                           <span className="text-[8px] leading-none text-slate-400">
