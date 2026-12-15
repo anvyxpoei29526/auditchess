@@ -39,6 +39,145 @@ def _capture_square(board: chess.Board, move: chess.Move) -> chess.Square:
     return move.to_square
 
 
+def _piece_survives_reply_line(
+    board_after_move: chess.Board,
+    piece_square: chess.Square,
+    replies: list[chess.Move] | None,
+) -> bool:
+    """Prüft, ob der gezogene Stein die berechnete gegnerische Folge überlebt."""
+    board = board_after_move.copy(stack=False)
+    tracked_piece = board.piece_at(piece_square)
+    if tracked_piece is None or not replies:
+        return False
+
+    tracked_square = piece_square
+    applied_replies = 0
+    for reply in replies:
+        if reply not in board.legal_moves:
+            return False
+
+        if board.is_capture(reply):
+            captured_square = _capture_square(board, reply)
+            if captured_square == tracked_square:
+                return False
+
+        # Bei einer Rochade bewegt sich auch der Turm, obwohl er nicht
+        # der Zugstein ist. Seine Identität wird deshalb mitgeführt.
+        if board.is_castling(reply):
+            rank = chess.square_rank(reply.from_square)
+            king_side = reply.to_square > reply.from_square
+            rook_from = chess.square(7 if king_side else 0, rank)
+            rook_to = chess.square(5 if king_side else 3, rank)
+            if tracked_square == rook_from:
+                tracked_square = rook_to
+        elif reply.from_square == tracked_square:
+            tracked_square = reply.to_square
+
+        board.push(reply)
+        applied_replies += 1
+
+    return (
+        applied_replies > 0
+        and board.piece_at(tracked_square) == tracked_piece
+    )
+
+
+def _piece_loss_explanation(
+    *,
+    before_fen: str,
+    after_fen: str,
+    played_move_uci: str,
+    mover_is_white: bool,
+    opponent_pv: list[chess.Move] | None,
+) -> tuple[str | None, int | None]:
+    """Beschreibt einen konkreten Figurenverlust und einen bereits bestehenden Angriff."""
+    material_delta, capture = _material_loss_from_line(
+        before_fen,
+        after_fen,
+        played_move_uci,
+        mover_is_white,
+        opponent_pv,
+    )
+    if capture is None:
+        return None, material_delta
+
+    try:
+        before = chess.Board(before_fen)
+        after = chess.Board(after_fen)
+        mover = chess.WHITE if mover_is_white else chess.BLACK
+        square = chess.parse_square(capture["victim_square"])
+        victim = before.piece_at(square)
+        if (
+            victim is None
+            or victim.color != mover
+            or victim.piece_type != capture["victim_type"]
+        ):
+            victim = after.piece_at(square)
+
+        piece_name = PIECE_NAMES[capture["victim_type"]]
+        square_name = capture["victim_square"]
+        capture_san = capture["capture_san"]
+        attacker_board = before if before.piece_at(square) == victim else after
+        attackers = (
+            attacker_board.attackers(not mover, square)
+            if victim is not None
+            else set()
+        )
+
+        attack_detail = ""
+        if attackers:
+            # Ein Bauer als unmittelbarer Angreifer erklärt typische
+            # Springerfallen besonders klar und ohne Motiv zu erfinden.
+            attacker_square = min(
+                attackers,
+                key=lambda sq: (
+                    0 if attacker_board.piece_at(sq).piece_type == chess.PAWN else 1,
+                    chess.square_name(sq),
+                ),
+            )
+            attacker_piece = attacker_board.piece_at(attacker_square)
+            if attacker_piece is not None:
+                attacker_name = PIECE_NAMES[attacker_piece.piece_type]
+                attack_detail = (
+                    f"Der {piece_name} auf {square_name} "
+                    f"{'stand bereits' if attacker_board is before else 'steht'} "
+                    f"im Angriff des gegnerischen {attacker_name} auf "
+                    f"{chess.square_name(attacker_square)}. "
+                )
+
+        same_piece_stayed = (
+            before.piece_at(square) is not None
+            and before.piece_at(square).color == mover
+            and before.piece_at(square).piece_type == capture["victim_type"]
+            and after.piece_at(square) == before.piece_at(square)
+        )
+        if same_piece_stayed:
+            move_part = (
+                "Mit dem gespielten Zug läßt du ihn auf diesem Feld stehen. "
+            )
+        else:
+            move_part = ""
+
+        capture_part = (
+            f"In der berechneten Hauptvariante nimmt {capture_san} "
+            f"deinen {piece_name} auf {square_name}; der schlagende Stein "
+            "bleibt dort auf dem Brett."
+        )
+        loss_part = (
+            f"Das kostet dich einen {piece_name}."
+            if capture["victim_type"] in {chess.KNIGHT, chess.BISHOP, chess.ROOK}
+            else f"Das kostet dich {piece_name}."
+        )
+        if material_delta is not None and material_delta <= -100:
+            loss_part += (
+                f" Die geprüfte Folge ergibt insgesamt einen Nettoverlust "
+                f"von etwa {_format_pawns(material_delta)} Bauern Material."
+            )
+        return attack_detail + move_part + capture_part + " " + loss_part, material_delta
+    except (ValueError, TypeError, IndexError, KeyError):
+        return None, material_delta
+
+
 def _material_delta_for_pv(
     before_fen: str,
     pv: list[chess.Move] | None,
@@ -225,6 +364,8 @@ def _build_piece_pressure_explanation(
         move = chess.Move.from_uci(played_move_uci)
         moved_piece = after.piece_at(move.to_square)
         if moved_piece is None:
+            return None
+        if not _piece_survives_reply_line(after, move.to_square, opponent_pv):
             return None
 
         targets = []
@@ -508,7 +649,12 @@ def _build_positional_explanation(
         if piece.piece_type == chess.ROOK:
             before_file = _rook_file_status(before, color, move.from_square)
             after_file = _rook_file_status(after, color, move.to_square)
-            if after_file and after_file != before_file:
+            rook_survives = _piece_survives_reply_line(
+                after,
+                move.to_square,
+                opponent_pv,
+            )
+            if rook_survives and after_file and after_file != before_file:
                 parts.append(
                     f"Der Turm gelangt auf eine {after_file} Linie. "
                     "Dort versperren keine eigenen Bauern seinen Wirkungsweg."
@@ -592,7 +738,12 @@ def _build_best_alternative_reason(
 
         if best_piece.piece_type == chess.ROOK:
             best_file = _rook_file_status(best_board, before.turn, best.to_square)
-            if best_file:
+            rook_survives = _piece_survives_reply_line(
+                best_board,
+                best.to_square,
+                best_reply,
+            )
+            if rook_survives and best_file:
                 reasons.append(
                     f"Der Turm gelangt mit {best_san} auf eine {best_file} Linie "
                     "und erhält dadurch freiere Wirkung."
@@ -1045,15 +1196,19 @@ def build_move_explanation(
         parts.append(detail)
         return " ".join(parts)
 
-    material_delta, capture = _material_loss_from_line(
-        before_fen,
-        after_fen,
-        played_move_uci,
-        mover_is_white,
-        opponent_pv,
+    piece_loss, material_delta = _piece_loss_explanation(
+        before_fen=before_fen,
+        after_fen=after_fen,
+        played_move_uci=played_move_uci,
+        mover_is_white=mover_is_white,
+        opponent_pv=opponent_pv,
     )
 
-    if material_delta is not None and material_delta <= -100:
+    if piece_loss:
+        parts.append(piece_loss)
+        if alternative:
+            parts.append(alternative)
+    elif material_delta is not None and material_delta <= -100:
         material_amount = _format_pawns(material_delta)
         if capture:
             piece_name = PIECE_NAMES[capture["victim_type"]]
