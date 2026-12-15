@@ -1628,8 +1628,6 @@ export default function Home() {
     ? moves[selectedPly - 1]
     : null;
 
-  const tacticalMove = selectedMove ?? moves[0] ?? null;
-
   // Der nächste noch nicht abgespielte Halbzug.
   const nextMove = moves[selectedPly] ?? null;
 
@@ -1691,6 +1689,11 @@ export default function Home() {
   const currentPositionTerminalMessage = positionHistoryBoard
     ? terminalPositionMessage(positionHistoryBoard)
     : null;
+  // Nach einem Remis darf die Erklärung des letzten Zuges keine Fortsetzung
+  // des Gegners mehr als mögliche Fortsetzung ausgeben.
+  const tacticalMove = currentPositionTerminalMessage
+    ? null
+    : (selectedMove ?? moves[0] ?? null);
 
   const lastMoveMarkerSquare =
     analysisFen !== null
@@ -2019,21 +2022,27 @@ export default function Home() {
     }
   };
 
-  const displayEvaluationCp = positionAnalysis
-    ? positionAnalysis.evaluation_cp_white
-    : analysisFen !== null
-      ? null
-      : selectedMove
-        ? selectedMove.evaluation_after_cp
-        : (moves[0]?.evaluation_before_cp ?? null);
+  const displayEvaluationCp = currentPositionTerminalMessage
+    ? (positionHistoryBoard?.isCheckmate() ? null : 0)
+    : positionAnalysis
+      ? positionAnalysis.evaluation_cp_white
+      : analysisFen !== null
+        ? null
+        : selectedMove
+          ? selectedMove.evaluation_after_cp
+          : (moves[0]?.evaluation_before_cp ?? null);
 
-  const displayMateWhite = positionAnalysis
-    ? positionAnalysis.mate_white
-    : analysisFen !== null
-      ? null
-      : selectedMove
-        ? selectedMove.mate_after_white
-        : (moves[0]?.mate_before_white ?? null);
+  const displayMateWhite = currentPositionTerminalMessage
+    ? positionHistoryBoard?.isCheckmate()
+      ? (positionHistoryBoard.turn() === "w" ? -1 : 1)
+      : null
+    : positionAnalysis
+      ? positionAnalysis.mate_white
+      : analysisFen !== null
+        ? null
+        : selectedMove
+          ? selectedMove.mate_after_white
+          : (moves[0]?.mate_before_white ?? null);
 
   const whitePercent = evaluationWhitePercent(
     displayEvaluationCp,
