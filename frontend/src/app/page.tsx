@@ -1689,9 +1689,11 @@ export default function Home() {
   const currentPositionTerminalMessage = positionHistoryBoard
     ? terminalPositionMessage(positionHistoryBoard)
     : null;
+  const effectivePositionTerminalMessage =
+    currentPositionTerminalMessage ?? positionAnalysis?.terminal_message ?? null;
   // Nach einem Remis darf die Erklärung des letzten Zuges keine Fortsetzung
   // des Gegners mehr als mögliche Fortsetzung ausgeben.
-  const tacticalMove = currentPositionTerminalMessage
+  const tacticalMove = effectivePositionTerminalMessage
     ? null
     : (selectedMove ?? moves[0] ?? null);
 
@@ -1706,7 +1708,7 @@ export default function Home() {
       : (selectedMove?.classification ?? null);
 
   const boardAnnotationArrows: BoardAnnotationArrow[] = [];
-  if (analysisFen === null && selectedMove && !currentPositionTerminalMessage) {
+  if (analysisFen === null && selectedMove && !effectivePositionTerminalMessage) {
     const seenArrows = new Set<string>();
     const addBoardArrow = (
       from: string | null | undefined,
@@ -1852,7 +1854,7 @@ export default function Home() {
     promotion?: "q" | "r" | "b" | "n"
   ): boolean => {
     try {
-      if (currentPositionTerminalMessage) return false;
+      if (effectivePositionTerminalMessage) return false;
       const chess = positionHistoryBoard ?? new Chess(boardFen);
 
       const nextGameMove = selectedGame?.moves?.[selectedPly] ?? null;
@@ -1982,7 +1984,7 @@ export default function Home() {
   };
 
   const handleSquareClick = ({ square }: SquareHandlerArgs) => {
-    if (pendingPromotion || currentPositionTerminalMessage) return;
+    if (pendingPromotion || effectivePositionTerminalMessage) return;
     const chess = positionHistoryBoard ?? new Chess(boardFen);
 
     if (selectedSquare === square) {
@@ -2022,7 +2024,7 @@ export default function Home() {
     }
   };
 
-  const displayEvaluationCp = currentPositionTerminalMessage
+  const displayEvaluationCp = effectivePositionTerminalMessage
     ? (positionHistoryBoard?.isCheckmate() ? null : 0)
     : positionAnalysis
       ? positionAnalysis.evaluation_cp_white
@@ -2032,7 +2034,7 @@ export default function Home() {
           ? selectedMove.evaluation_after_cp
           : (moves[0]?.evaluation_before_cp ?? null);
 
-  const displayMateWhite = currentPositionTerminalMessage
+  const displayMateWhite = effectivePositionTerminalMessage
     ? positionHistoryBoard?.isCheckmate()
       ? (positionHistoryBoard.turn() === "w" ? -1 : 1)
       : null
@@ -2974,7 +2976,7 @@ export default function Home() {
                             options={{
                               position: boardFen,
                               boardOrientation: userColor,
-                              allowDragging: !pendingPromotion && !currentPositionTerminalMessage,
+                              allowDragging: !pendingPromotion && !effectivePositionTerminalMessage,
                               showNotation: true,
                               // react-chessboard dimmt das Ursprungsstück
                               // beim Ziehen standardmäßig auf 50 % Deckkraft.
@@ -3143,12 +3145,12 @@ export default function Home() {
                         </p>
                       )}
 
-                      {(currentPositionTerminalMessage || positionAnalysis?.terminal_message) && (
+                      {effectivePositionTerminalMessage && (
                         <p
                           role="status"
                           className="mt-3 rounded-lg border border-amber-800/60 bg-amber-950/20 px-3 py-2 text-sm font-medium text-amber-200"
                         >
-                          {currentPositionTerminalMessage ?? positionAnalysis?.terminal_message}
+                          {effectivePositionTerminalMessage}
                         </p>
                       )}
 
