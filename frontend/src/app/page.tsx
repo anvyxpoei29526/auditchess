@@ -141,6 +141,8 @@ type Move = {
   uci: string;
   fen_before: string;
   fen_after: string;
+  clock_white_seconds?: number | null;
+  clock_black_seconds?: number | null;
   best_move_san: string | null;
   best_move_uci: string | null;
   evaluation_before_cp: number | null;
@@ -194,6 +196,21 @@ function formatMateWhite(mateWhite: number | null) {
   if (mateWhite > 0) return `M${mateWhite}`;
   if (mateWhite < 0) return `-M${Math.abs(mateWhite)}`;
   return "M0";
+}
+
+function formatClockTime(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) {
+    return "–:––";
+  }
+
+  const remaining = Math.max(0, Math.floor(seconds));
+  const hours = Math.floor(remaining / 3600);
+  const minutes = Math.floor((remaining % 3600) / 60);
+  const wholeSeconds = remaining % 60;
+  if (hours > 0) {
+    return `${hours}:${String(minutes).padStart(2, "0")}:${String(wholeSeconds).padStart(2, "0")}`;
+  }
+  return `${minutes}:${String(wholeSeconds).padStart(2, "0")}`;
 }
 
 function formatEvaluation(
@@ -1731,6 +1748,16 @@ export default function Home() {
   const tacticalMove = effectivePositionTerminalMessage
     ? null
     : (selectedMove ?? moves[0] ?? null);
+  const clockSnapshotMove = selectedPly > 0 ? moves[selectedPly - 1] ?? null : null;
+  const hasClockData = Boolean(
+    clockSnapshotMove &&
+    (
+      clockSnapshotMove.clock_white_seconds !== null &&
+      clockSnapshotMove.clock_white_seconds !== undefined
+      || clockSnapshotMove.clock_black_seconds !== null &&
+      clockSnapshotMove.clock_black_seconds !== undefined
+    )
+  );
 
   const lastMoveMarkerSquare =
     analysisFen !== null
@@ -2981,6 +3008,30 @@ export default function Home() {
                             {" · "}{classificationLabel(selectedMove.classification)}
                           </p>
                         )}
+                      </div>
+
+                      <div className="mb-3 grid grid-cols-2 gap-2" aria-label="Verbleibende Bedenkzeit">
+                        <div className="rounded-lg border border-slate-700 bg-slate-950/70 px-3 py-2">
+                          <div className="text-[10px] font-medium uppercase tracking-wide text-slate-400">Weiß</div>
+                          <div className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-slate-100">
+                            {formatClockTime(clockSnapshotMove?.clock_white_seconds)}
+                          </div>
+                        </div>
+                        <div className="rounded-lg border border-slate-700 bg-slate-950/70 px-3 py-2">
+                          <div className="text-[10px] font-medium uppercase tracking-wide text-slate-400">Schwarz</div>
+                          <div className="mt-0.5 font-mono text-lg font-semibold tabular-nums text-slate-100">
+                            {formatClockTime(clockSnapshotMove?.clock_black_seconds)}
+                          </div>
+                        </div>
+                        <p className="col-span-2 text-[10px] text-slate-500">
+                          {hasClockData
+                            ? isFreeAnalysis
+                              ? "Uhrstand vor Beginn der freien Variante; die Zeit wird in dieser Analyse nicht weitergerechnet."
+                              : selectedPly > 0
+                                ? `Uhrstand nach ${selectedMove?.move_number ?? ""}${selectedMove?.color === "white" ? "." : "..."} ${selectedMove?.san ?? ""}.`
+                                : "Anfangsstellung der Partie."
+                            : "Keine Bedenkzeiten in den PGN-Uhrmarken vorhanden."}
+                        </p>
                       </div>
 
                       <div className="mx-auto flex w-full max-w-[640px] items-stretch gap-2">
