@@ -528,11 +528,14 @@ def _is_brilliant_sacrifice(
             return False
 
         captured_sacrifice = False
+        material_sacrifice_confirmed = False
+        starting_material = _material_balance(board, mover)
 
         for ply_index, reply in enumerate(pv_after_move[:16]):
             if reply not in board.legal_moves:
                 break
 
+            captured_this_ply = False
             if (
                 ply_index % 2 == 0
                 and board.is_capture(reply)
@@ -541,10 +544,21 @@ def _is_brilliant_sacrifice(
                 target_piece = board.piece_at(target_square)
                 if target_piece is not None and target_piece.color == mover:
                     captured_sacrifice = True
+                    captured_this_ply = True
 
             board.push(reply)
 
-        if not captured_sacrifice:
+            # Ein Opfer liegt nur vor, wenn der Spieler beim Verlust der
+            # gezogenen Figur gegenüber der Stellung VOR seinem Zug tatsächlich
+            # Material eingebüßt hat. Ein zuvor geschlagener Springer, der
+            # gegen den eigenen Läufer getauscht wird, ist kein Opfer.
+            if (
+                captured_this_ply
+                and _material_balance(board, mover) - starting_material <= -100
+            ):
+                material_sacrifice_confirmed = True
+
+        if not captured_sacrifice or not material_sacrifice_confirmed:
             return False
 
         # Der Materialnachteil des Opfers muß durch die Engine-Bewertung
