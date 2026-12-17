@@ -343,6 +343,49 @@ class MoveClassificationTests(unittest.TestCase):
 
         self.assertEqual(result, "blunder")
 
+    def test_queen_recapture_is_not_brilliant_even_when_queen_is_taken_back(self):
+        # Die Dame nimmt auf c3 den zuletzt schlagenden Turm zurück.
+        # Der Springer kann die Dame danach schlagen; das macht die
+        # gewöhnliche Rücknahme trotzdem nicht zu einem brillanten Opfer.
+        fen = "k7/8/8/8/4n3/2r5/3Q4/7K w - - 0 1"
+        move = "d2c3"
+        reply_line = ["e4c3", "h1g2", "a8a7"]
+
+        result = classify_move(
+            loss_cp=0,
+            played_move=move,
+            best_move=move,
+            before_cp=0,
+            after_cp=0,
+            before_fen=fen,
+            before_info={
+                "pv": [
+                    chess.Move.from_uci(uci)
+                    for uci in [move, *reply_line]
+                ]
+            },
+            after_info={
+                "pv": [
+                    chess.Move.from_uci(uci)
+                    for uci in reply_line
+                ]
+            },
+            engine=FakeEngine([
+                {
+                    "pv": [chess.Move.from_uci(move)],
+                    "score": FakeScore(500),
+                },
+                {
+                    "pv": [chess.Move.from_uci("h1g2")],
+                    "score": FakeScore(0),
+                },
+            ]),
+            previous_capture_context={"capturer_square": chess.C3},
+            book_dir=self.book_dir,
+        )
+
+        self.assertEqual(result, "best")
+
     def test_brilliant_sacrifice_uses_engine_confirmed_compensation(self):
         fen = "3r3k/q7/8/8/8/p1N5/1P6/R6K w - - 0 1"
         move = "c3d5"
