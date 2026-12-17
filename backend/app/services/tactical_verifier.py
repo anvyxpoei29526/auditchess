@@ -271,7 +271,7 @@ def verify_tactical_findings(
                     finding,
                     "verified",
                     (
-                        "Die vollständige geprüfte Abwicklung – "
+                        "Die vollständige geprüfte Hauptvariante – "
                         "einschließlich des vorherigen Spielerzuges – "
                         "hinterlässt nach der besten gezeigten Verteidigung "
                         f"einen Nettomaterialgewinn von {net_gain} "
