@@ -447,11 +447,13 @@ def _is_brilliant_sacrifice(
     before_info: dict | None,
     best_move_gap_cp: int | None,
     after_mate_for_mover: int | None,
+    previous_capture_context: dict | None,
 ) -> bool:
     """
     Brilliant verlangt einen klaren Bestzug, bei dem eine wertvolle Figur
     in der Engine-Hauptvariante tatsächlich geopfert wird und die Bewertung
     nach der stärksten gegnerischen Antwort dennoch gehalten wird.
+    Gewöhnliche Rücknahmen nach einem gegnerischen Schlag sind kein Opferzug.
     """
     if (
         not before_fen
@@ -462,6 +464,15 @@ def _is_brilliant_sacrifice(
         or loss_cp > 25
         or best_move_gap_cp is None
         or best_move_gap_cp < 200
+    ):
+        return False
+
+    # Eine normale Rücknahme ist unabhängig vom Figurenwert kein Opferzug.
+    # Dies gilt ausdrücklich auch für Damen-Rücknahmen.
+    if _is_recapture_move(
+        before_fen=before_fen,
+        played_move=played_move,
+        previous_capture_context=previous_capture_context,
     ):
         return False
 
@@ -715,6 +726,7 @@ def classify_move(
         before_info=before_info,
         best_move_gap_cp=best_move_gap_cp,
         after_mate_for_mover=after_mate_for_mover,
+        previous_capture_context=previous_capture_context,
     ):
         return "brilliant"
 
