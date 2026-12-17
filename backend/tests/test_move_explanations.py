@@ -91,6 +91,44 @@ class MoveExplanationTests(unittest.TestCase):
         self.assertIn("Miss", explanation)
 
 
+    def test_balanced_bishop_for_knight_exchange_is_explained_clearly(self):
+        before_fen = "3q2k1/6b1/5n2/4B3/8/5Q2/5P2/4K3 w - - 0 1"
+        before = chess.Board(before_fen)
+        played = chess.Move.from_uci("e5f6")
+        self.assertIn(played, before.legal_moves)
+        after = before.copy(stack=False)
+        after.push(played)
+
+        explanation = build_move_explanation(
+            classification="best",
+            before_fen=before_fen,
+            after_fen=after.fen(),
+            move_number=14,
+            mover_is_white=True,
+            played_move_uci=played.uci(),
+            played_move_san="Bxf6",
+            best_move_san="Bxf6",
+            opponent_best_move_san="Qxf6",
+            opponent_pv=[
+                chess.Move.from_uci(uci)
+                for uci in ("d8f6", "f3f6", "g7f6")
+            ],
+            opponent_pv_san="Qxf6 Qxf6 Bxf6",
+            before_cp_for_mover=76,
+            after_cp_for_mover=73,
+            before_mate_for_mover=None,
+            after_mate_for_mover=None,
+        )
+
+        self.assertIsNotNone(explanation)
+        self.assertIn("nimmt die gegnerische Figur (Springer) auf f6", explanation)
+        self.assertIn("wird dein Läufer auf f6 geschlagen", explanation)
+        self.assertIn("nimmst du die gegnerische Figur (Dame)", explanation)
+        self.assertIn("schlägt daraufhin deine Figur (Dame) zurück", explanation)
+        self.assertIn("Damen abgetauscht", explanation)
+        self.assertIn("kein zusätzlicher Nettomaterialgewinn", explanation)
+        self.assertIn("+0,7 Bauern", explanation)
+
     def test_capture_explanation_uses_actual_piece_on_square_after_played_move(self):
         # Die schwarze Dame steht auf d7; auf f4 steht ein schwarzer Läufer.
         # Nach ...f5 kann Nxf4 daher nur den Läufer, niemals die Dame schlagen.
