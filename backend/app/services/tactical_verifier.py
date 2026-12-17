@@ -101,12 +101,27 @@ def _parse_targets(finding: dict) -> set[chess.Square]:
     return targets
 
 
+def _material_balance(board: chess.Board, color: chess.Color) -> int:
+    """Materialsaldo einer Seite in Bauernwerten; Könige zählen nicht mit."""
+    return sum(
+        len(board.pieces(piece_type, color)) * value
+        for piece_type, value in PIECE_VALUES.items()
+        if piece_type != chess.KING
+    ) - sum(
+        len(board.pieces(piece_type, not color)) * value
+        for piece_type, value in PIECE_VALUES.items()
+        if piece_type != chess.KING
+    )
+
+
 def verify_tactical_findings(
     fen_after_player_move: str,
     principal_variation: list[chess.Move] | None,
     findings: list[dict],
     player_mate: int | None = None,
     max_plies: int = 20,
+    fen_before_player_move: str | None = None,
+    played_move_uci: str | None = None,
 ) -> list[dict]:
     """
     Prüft taktische Kandidaten anhand der vorhandenen Stockfish-PV.
@@ -159,6 +174,33 @@ def verify_tactical_findings(
     attacker_color = initial_board.turn
     player_color = not attacker_color
 
+    # Wenn verfügbar, muß die Bilanz vor dem Spielerzug beginnen. Sonst
+    # würde etwa Bxf6 ...Qxf6 Qxf6 Bxf6 den zuvor gewonnenen Springer
+    # unterschlagen und den gegnerischen Antwortzug als zusätzlichen Gewinn
+    # zählen.
+    starting_material = _material_balance(initial_board, attacker_color)
+    if fen_before_player_move and played_move_uci:
+        try:
+            before_player_move = chess.Board(fen_before_player_move)
+            player_move = chess.Move.from_uci(played_move_uci)
+            if (
+                before_player_move.is_valid()
+                and before_player_move.turn == player_color
+                and player_move in before_player_move.legal_moves
+            ):
+                after_player_move = before_player_move.copy(stack=False)
+                after_player_move.push(player_move)
+                if (
+                    after_player_move.board_fen() == initial_board.board_fen()
+                    and after_player_move.turn == initial_board.turn
+                ):
+                    starting_material = _material_balance(
+                        before_player_move,
+                        attacker_color,
+                    )
+        except (ValueError, TypeError):
+            pass
+
     pv = list(principal_variation or [])[:max_plies]
 
     results = []
@@ -182,15 +224,15 @@ def verify_tactical_findings(
             continue
 
         board = initial_board.copy(stack=False)
-        capture_events = []
+        target_capture_seen = False
+        defender_replied_after_target_capture = False
         replayed_plies = 0
 
-        for ply_index, move in enumerate(pv):
+        for move in pv:
             if move not in board.legal_moves:
                 break
 
             moving_color = board.turn
-            moving_piece = board.piece_at(move.from_square)
             is_capture = board.is_capture(move)
             captured_square = (
                 _capture_square(board, move)
@@ -201,92 +243,39 @@ def verify_tactical_findings(
                 if captured_square is not None else None
             )
 
-            # Bereits entstandene Materialgewinne verfolgen:
-            # Wurde die angreifende Figur später zurückgeschlagen?
-            for event in capture_events:
-                if (
-                    moving_color == player_color
-                    and is_capture
-                    and captured_square == event["piece_square"]
-                ):
-                    event["recaptured"] = True
-                    event["recapture_value"] = (
-                        PIECE_VALUES.get(
-                            moving_piece.piece_type,
-                            0,
-                        )
-                        if moving_piece else 0
-                    )
-
-                elif (
-                    moving_color == attacker_color
-                    and move.from_square == event["piece_square"]
-                ):
-                    event["piece_square"] = move.to_square
-
-                if (
-                    moving_color == player_color
-                    and ply_index > event["capture_ply"]
-                ):
-                    event["defender_reply_seen"] = True
-
-            # Wurde eines der konkreten taktischen Ziele geschlagen?
             if (
                 moving_color == attacker_color
                 and is_capture
                 and captured_piece is not None
                 and captured_piece.color == player_color
                 and captured_square in targets
-                and moving_piece is not None
             ):
-                capture_events.append({
-                    "target_square": captured_square,
-                    "target_value": PIECE_VALUES.get(
-                        captured_piece.piece_type,
-                        0,
-                    ),
-                    "piece_square": move.to_square,
-                    "capture_value": PIECE_VALUES.get(
-                        moving_piece.piece_type,
-                        0,
-                    ),
-                    "capture_ply": ply_index,
-                    "defender_reply_seen": False,
-                    "recaptured": False,
-                    "recapture_value": 0,
-                })
+                target_capture_seen = True
+            elif (
+                moving_color == player_color
+                and target_capture_seen
+            ):
+                defender_replied_after_target_capture = True
 
             board.push(move)
             replayed_plies += 1
 
-        # Tatsächliche Zielschläge aus der PV auswerten.
-        evaluated_events = [
-            event for event in capture_events
-            if event["defender_reply_seen"]
-        ]
+        # Nicht den Bruttowert eines einzelnen Schlagziels zählen:
+        # maßgeblich ist der Materialsaldo der gesamten Abwicklung,
+        # einschließlich des vorangegangenen Spielerzuges.
+        if target_capture_seen and defender_replied_after_target_capture:
+            net_gain = _material_balance(board, attacker_color) - starting_material
 
-        if evaluated_events:
-            gains = [
-                event["target_value"] - (
-                    event["recapture_value"]
-                    if event["recaptured"] else 0
-                )
-                for event in evaluated_events
-            ]
-
-            best_gain = max(gains)
-
-            if best_gain > 0:
+            if net_gain > 0:
                 results.append(_set_status(
                     finding,
                     "verified",
                     (
-                        "Die geprüfte Hauptvariante zeigt nach der "
-                        "besten gezeigten Verteidigung weiterhin ein "
-                        f"rechnerisches Materialplus von mindestens "
-                        f"{best_gain} Bauerneinheiten für die angreifende "
-                        "Seite. Der Schlag wird in dieser Variante also "
-                        "nicht vollständig zurückgewonnen."
+                        "Die vollständige geprüfte Abwicklung – "
+                        "einschließlich des vorherigen Spielerzuges – "
+                        "hinterlässt nach der besten gezeigten Verteidigung "
+                        f"einen Nettomaterialgewinn von {net_gain} "
+                        "Bauernwerten für die angreifende Seite."
                     ),
                 ))
             else:
@@ -294,12 +283,11 @@ def verify_tactical_findings(
                     finding,
                     "refuted",
                     (
-                        "Die Abwicklung bringt der angreifenden Seite "
-                        "keinen dauerhaften Materialgewinn: Der "
-                        "Rückschlag gleicht den Wert der geschlagenen "
-                        "Figur aus oder übersteigt ihn. Das Motiv führt "
-                        "in dieser Hauptvariante daher nicht zum "
-                        "erhofften Materialplus."
+                        "Der Schlag gleicht in der vollständigen "
+                        "Abwicklung nur den zuvor erzielten Materialgewinn "
+                        "aus. Nach dem gespielten Zug und der besten "
+                        "gezeigten Verteidigung verbleibt für die "
+                        "angreifende Seite kein Nettomaterialgewinn."
                     ),
                 ))
 
