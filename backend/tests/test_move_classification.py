@@ -386,6 +386,48 @@ class MoveClassificationTests(unittest.TestCase):
 
         self.assertEqual(result, "best")
 
+    def test_capture_then_even_exchange_is_not_a_brilliant_sacrifice(self):
+        # Bxf6 nimmt einen Springer. Nach ...Qxf6 wird der Läufer
+        # geschlagen, die Damen tauschen sich danach auf f6.
+        # Das ist ein Abtausch, kein Netto-Figurenopfer.
+        fen = "3q2k1/6b1/5n2/4B3/8/5Q2/5P2/4K3 w - - 0 1"
+        move = "e5f6"
+        reply_line = ["d8f6", "f3f6", "g7f6"]
+
+        result = classify_move(
+            loss_cp=3,
+            played_move=move,
+            best_move=move,
+            before_cp=76,
+            after_cp=73,
+            before_fen=fen,
+            before_info={
+                "pv": [
+                    chess.Move.from_uci(uci)
+                    for uci in [move, *reply_line]
+                ]
+            },
+            after_info={
+                "pv": [
+                    chess.Move.from_uci(uci)
+                    for uci in reply_line
+                ]
+            },
+            engine=FakeEngine([
+                {
+                    "pv": [chess.Move.from_uci(move)],
+                    "score": FakeScore(500),
+                },
+                {
+                    "pv": [chess.Move.from_uci("f3f4")],
+                    "score": FakeScore(200),
+                },
+            ]),
+            book_dir=self.book_dir,
+        )
+
+        self.assertEqual(result, "best")
+
     def test_brilliant_sacrifice_uses_engine_confirmed_compensation(self):
         fen = "3r3k/q7/8/8/8/p1N5/1P6/R6K w - - 0 1"
         move = "c3d5"
