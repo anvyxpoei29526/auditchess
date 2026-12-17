@@ -67,7 +67,7 @@ class TacticalVerifierTests(unittest.TestCase):
         )
 
         self.assertEqual(capture["confidence"], "verified")
-        self.assertIn("rechnerisches Materialplus", capture["description"])
+        self.assertIn("Nettomaterialgewinn", capture["description"])
         self.assertIn("Hauptvariante", capture["description"])
 
     def test_material_capture_does_not_count_a_piece_already_won_by_the_move(self):
