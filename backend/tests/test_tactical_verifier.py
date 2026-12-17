@@ -70,6 +70,42 @@ class TacticalVerifierTests(unittest.TestCase):
         self.assertIn("rechnerisches Materialplus", capture["description"])
         self.assertIn("Hauptvariante", capture["description"])
 
+    def test_material_capture_does_not_count_a_piece_already_won_by_the_move(self):
+        # Bxf6 nimmt zuerst den Springer. ...Qxf6, Qxf6, ...Bxf6
+        # tauscht danach den Läufer und die Damen. Die Antwort gewinnt
+        # gegenüber der Stellung VOR Bxf6 kein zusätzliches Material.
+        before_fen = "3q2k1/6b1/5n2/4B3/8/5Q2/5P2/4K3 w - - 0 1"
+        before = chess.Board(before_fen)
+        played = chess.Move.from_uci("e5f6")
+        self.assertIn(played, before.legal_moves)
+        before.push(played)
+        after_fen = before.fen()
+
+        reply_line = [
+            chess.Move.from_uci(uci)
+            for uci in ("d8f6", "f3f6", "g7f6")
+        ]
+        findings = detect_tactical_motifs(
+            after_fen,
+            reply_line[0].uci(),
+            "Qxf6",
+        )
+        verified = verify_tactical_findings(
+            fen_after_player_move=after_fen,
+            principal_variation=reply_line,
+            findings=findings,
+            fen_before_player_move=before_fen,
+            played_move_uci=played.uci(),
+        )
+
+        capture = next(
+            finding for finding in verified
+            if finding["motif"] == "material_capture_candidate"
+        )
+        self.assertEqual(capture["confidence"], "refuted")
+        self.assertIn("kein Nettomaterialgewinn", capture["description"])
+        self.assertNotIn("Nettomaterialgewinn von 9", capture["description"])
+
     def test_truncated_line_remains_uncertain(self):
         findings = detect_tactical_motifs(
             FORK_FEN,
