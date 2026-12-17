@@ -1834,6 +1834,9 @@ export default function Home() {
   const tacticalMove = effectivePositionTerminalMessage
     ? null
     : (selectedMove ?? moves[0] ?? null);
+  const visibleTacticalFindings = (tacticalMove?.tactical_findings ?? []).filter(
+    (finding) => !["refuted", "superseded"].includes(finding.confidence)
+  );
   const clockSnapshotMove = selectedPly > 0 ? moves[selectedPly - 1] ?? null : null;
   const hasClockData = Boolean(
     clockSnapshotMove &&
@@ -3578,10 +3581,9 @@ export default function Home() {
                         ob daraus tatsächlich Material gewonnen wird.
                       </p>
 
-                      {tacticalMove &&
-                      tacticalMove.tactical_findings.length > 0 ? (
+                      {visibleTacticalFindings.length > 0 ? (
                         <div className="mt-2 space-y-2">
-                          {tacticalMove.tactical_findings.map((finding) => (
+                          {visibleTacticalFindings.map((finding) => (
                             <div
                               key={finding.id}
                               className="rounded-lg border border-slate-700 bg-slate-900 p-2"
@@ -3623,7 +3625,7 @@ export default function Home() {
                       ) : (
                         <p className="mt-2 text-xs text-slate-500">
                           {analysisReady
-                            ? "Für diesen Zug liegen keine taktischen Hinweise vor."
+                            ? "In der geprüften Hauptvariante bleibt für diesen Zug kein bestätigtes taktisches Motiv bestehen."
                             : "Taktische Erklärungen erscheinen mit den Analyseergebnissen."}
                         </p>
                       )}
