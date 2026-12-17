@@ -546,6 +546,8 @@ def analyze_game(
                         principal_variation=opponent_pv,
                         findings=candidates,
                         player_mate=after_mate_for_mover,
+                        fen_before_player_move=fen_before,
+                        played_move_uci=played_uci,
                     )
 
                 # Forcierte Mattfolgen separat aus dem Stockfish-Mattwert
