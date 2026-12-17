@@ -677,6 +677,10 @@ function buildMoveExplanationText(move: Move): string {
   }
 
   const tacticalDescriptions = move.tactical_findings
+    .filter(
+      (finding) =>
+        !["refuted", "superseded"].includes(finding.confidence)
+    )
     .slice(0, 2)
     .map((finding) => finding.description)
     .filter(Boolean);
