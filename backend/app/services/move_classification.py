@@ -521,6 +521,10 @@ def _is_brilliant_sacrifice(
         }:
             return False
 
+        # Entscheidend ist der Materialstand VOR dem gespielten Zug.
+        # Sonst würde ein unmittelbar zuvor geschlagener gegnerischer Stein
+        # nicht gegengerechnet und ein normaler Abtausch als Opfer erscheinen.
+        starting_material = _material_balance(board, mover)
         target_square = move.to_square
         board.push(move)
         pv_after_move = list(after_info.get("pv") or [])
@@ -529,7 +533,6 @@ def _is_brilliant_sacrifice(
 
         captured_sacrifice = False
         material_sacrifice_confirmed = False
-        starting_material = _material_balance(board, mover)
 
         for ply_index, reply in enumerate(pv_after_move[:16]):
             if reply not in board.legal_moves:
