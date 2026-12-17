@@ -573,6 +573,114 @@ def _build_exchange_structure_explanation(
     except (ValueError, TypeError, IndexError):
         return None
 
+def _build_capture_exchange_explanation(
+    *,
+    before_fen: str,
+    move_number: int,
+    played_move_uci: str,
+    played_move_san: str,
+    opponent_pv: list[chess.Move] | None,
+) -> str | None:
+    """
+    Erklärt eine vollständige Schlagfolge, in der beide Seiten auf demselben
+    Feld zurückschlagen. Die Materialbilanz beginnt vor dem Spielerzug.
+    """
+    if not opponent_pv or len(opponent_pv) < 3:
+        return None
+
+    try:
+        board = chess.Board(before_fen)
+        played = chess.Move.from_uci(played_move_uci)
+        if played not in board.legal_moves or not board.is_capture(played):
+            return None
+
+        mover = board.turn
+        starting_balance = _material_balance(board, mover)
+        moved_piece = board.piece_at(played.from_square)
+        captured_piece = board.piece_at(_capture_square(board, played))
+        if moved_piece is None or captured_piece is None:
+            return None
+
+        target_square = played.to_square
+        played_label = (
+            f"{board.fullmove_number}." if mover == chess.WHITE
+            else f"{board.fullmove_number}..."
+        ) + f" {played_move_san}"
+
+        board.push(played)
+        labels = []
+        capture_pieces = []
+
+        for reply in opponent_pv[:3]:
+            if (
+                reply not in board.legal_moves
+                or not board.is_capture(reply)
+                or _capture_square(board, reply) != target_square
+            ):
+                return None
+
+            prefix = (
+                f"{board.fullmove_number}." if board.turn == chess.WHITE
+                else f"{board.fullmove_number}..."
+            )
+            labels.append(f"{prefix} {board.san(reply)}")
+            capture_pieces.append(board.piece_at(reply.from_square))
+            board.push(reply)
+
+        if any(piece is None for piece in capture_pieces):
+            return None
+
+        net_delta = _material_balance(board, mover) - starting_balance
+        square_name = chess.square_name(target_square)
+        first_capturer = capture_pieces[0]
+        second_capturer = capture_pieces[1]
+
+        parts = [
+            f"{played_label} nimmt die gegnerische Figur "
+            f"({PIECE_NAMES[captured_piece.piece_type]}) auf {square_name}.",
+            f"Nach {labels[0]} wird dein "
+            f"{PIECE_NAMES[moved_piece.piece_type]} auf {square_name} "
+            f"geschlagen.",
+            f"Mit {labels[1]} nimmst du die gegnerische Figur "
+            f"({PIECE_NAMES[first_capturer.piece_type]}) auf {square_name}; "
+            f"{labels[2]} schlägt daraufhin deine Figur "
+            f"({PIECE_NAMES[second_capturer.piece_type]}) zurück.",
+        ]
+
+        if abs(net_delta) < 50:
+            if (
+                moved_piece.piece_type == chess.BISHOP
+                and captured_piece.piece_type == chess.KNIGHT
+                and first_capturer.piece_type == chess.QUEEN
+                and second_capturer.piece_type == chess.QUEEN
+            ):
+                parts.append(
+                    "Damit wird der Läufer gegen den Springer getauscht; "
+                    "anschließend werden die Damen abgetauscht. Es entsteht "
+                    "kein zusätzlicher Nettomaterialgewinn. Das ist ein "
+                    "Abtausch und kein Figurenopfer."
+                )
+            else:
+                parts.append(
+                    "Die vollständige Schlagfolge gleicht Gewinn und Verlust "
+                    "aus; es bleibt kein zusätzlicher Nettomaterialgewinn."
+                )
+        elif net_delta > 0:
+            parts.append(
+                f"Nach der vollständigen Folge behältst du netto einen "
+                f"Materialgewinn von etwa {_format_pawns(net_delta)} Bauern."
+            )
+        else:
+            parts.append(
+                f"Nach der vollständigen Folge gibst du netto etwa "
+                f"{_format_pawns(net_delta)} Bauern an Material ab."
+            )
+
+        return " ".join(parts)
+    except (ValueError, TypeError, IndexError, KeyError):
+        return None
+
+
 def _build_positional_explanation(
     *,
     before_fen: str,
@@ -1154,6 +1262,25 @@ def build_move_explanation(
             best_pv_san=best_pv_san,
             opponent_pv=opponent_pv,
         )
+
+    exchange_explanation = (
+        _build_capture_exchange_explanation(
+            before_fen=before_fen,
+            move_number=move_number,
+            played_move_uci=played_move_uci,
+            played_move_san=played_move_san,
+            opponent_pv=opponent_pv,
+        )
+        if classification in {"best", "excellent", "good", "great"}
+        else None
+    )
+    if exchange_explanation:
+        if after_cp_for_mover is not None:
+            exchange_explanation += (
+                f" Die Engine-Bewertung bleibt dabei bei etwa "
+                f"{_format_signed_pawns(after_cp_for_mover)} Bauern aus deiner Sicht."
+            )
+        return exchange_explanation
 
     positional = _build_positional_explanation(
         before_fen=before_fen,
