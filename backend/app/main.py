@@ -1442,8 +1442,8 @@ def import_chesscom_games(
         "rejected_games": rejected,
         "games": imported,
         "message": (
-            f"{len(imported)} neue Partie(n) aus den letzten "
-            f"{request.count} Partien importiert; "
+            f"{len(imported)} neue Partie(n) aus den neuesten "
+            f"{request.count} bislang unbekannten Archivpartien importiert; "
             f"{duplicates} bereits vorhandene übersprungen; "
             f"{started} Analyseaufträge gestartet."
         ),
