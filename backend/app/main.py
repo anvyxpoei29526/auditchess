@@ -1414,10 +1414,22 @@ def import_chesscom_games(
     )
 
     if not remote_games:
-        raise HTTPException(
-            status_code=404,
-            detail="Für diesen Spieler wurden keine PGN-Partien gefunden.",
-        )
+        return {
+            "username": username,
+            "imported_count": 0,
+            "started_count": 0,
+            "duplicate_count": 0,
+            "rejected_games": [],
+            "games": [],
+            "message": (
+                "Im derzeit gelieferten Chess.com-Archiv sind keine "
+                "bislang unbekannten Partien sichtbar. Die öffentliche "
+                "Chess.com-API erneuert Archivdaten höchstens alle "
+                "12 Stunden; neue Partien können daher noch fehlen. "
+                "Bitte später erneut versuchen oder die Partie bis dahin "
+                "als PGN importieren."
+            ),
+        }
 
     imported, rejected, started, duplicates = store_chesscom_games(
         username,
