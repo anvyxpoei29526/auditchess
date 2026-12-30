@@ -2600,8 +2600,8 @@ export default function Home() {
                   {chessComBusy === "import"
                     ? "Lade Partien ..."
                     : chessComImportedGames > 0
-                      ? `Letzte ${chessComCount} Partien ergänzen`
-                      : `Letzte ${chessComCount} Partien herunterladen`}
+                      ? `Bis zu ${chessComCount} neue Partien importieren`
+                      : `Bis zu ${chessComCount} jüngste Partien herunterladen`}
                 </button>
 
                 <button
