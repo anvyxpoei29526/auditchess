@@ -3,6 +3,7 @@ import unittest
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 import chess
 import chess.pgn
@@ -13,6 +14,7 @@ from app.main import (
     chesscom_player_name_variants,
     extract_pgn_clock_snapshots,
     fetch_chesscom_archives,
+    fetch_chesscom_json,
     game_summary,
     normalize_chesscom_username,
     position_terminal_status,
@@ -147,6 +149,31 @@ class ChessComUsernameTests(unittest.TestCase):
         fetch_json.assert_called_once_with(
             "https://api.chess.com/pub/player/magnuscarlsen/games/archives"
         )
+
+    def test_chesscom_429_retries_once_after_retry_after(self):
+        rate_limited = HTTPError(
+            "https://api.chess.com/pub/player/example/games/archives",
+            429,
+            "Too Many Requests",
+            {"Retry-After": "0"},
+            None,
+        )
+        successful_response = io.BytesIO(b'{"archives": []}')
+
+        with (
+            patch(
+                "app.main.urlopen",
+                side_effect=[rate_limited, successful_response],
+            ) as urlopen_mock,
+            patch("app.main.time.sleep") as sleep_mock,
+        ):
+            result = fetch_chesscom_json(
+                "https://api.chess.com/pub/player/example/games/archives"
+            )
+
+        self.assertEqual(result, {"archives": []})
+        self.assertEqual(urlopen_mock.call_count, 2)
+        sleep_mock.assert_called_once_with(1)
 
     def test_player_name_variants_cover_magnus_carlsen_pgn_headers(self):
         self.assertEqual(
