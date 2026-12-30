@@ -2,6 +2,7 @@ import io
 import json
 import os
 import threading
+import time
 from collections import OrderedDict
 import re
 import uuid
@@ -45,6 +46,10 @@ from sqlalchemy import text, func, or_
 _SEQUENCE_ANALYSIS_CACHE: OrderedDict[tuple, dict] = OrderedDict()
 _SEQUENCE_ANALYSIS_CACHE_LOCK = threading.Lock()
 _SEQUENCE_ANALYSIS_CACHE_MAX = 2048
+
+# Chess.com empfiehlt serielle PubAPI-Anfragen. Die Sperre verhindert,
+# daß parallele Refresh-/Import-Aufrufe den externen Dienst gleichzeitig anfragen.
+_CHESSCOM_API_LOCK = threading.Lock()
 
 
 class PositionAnalysisRequest(BaseModel):
@@ -777,14 +782,44 @@ def fetch_chesscom_json(url: str) -> dict:
     request = Request(
         url,
         headers={
-            "User-Agent": "AuditChess/0.3 (independent chess analysis tool)",
+            "User-Agent": (
+                "AuditChess/0.4 "
+                "(https://github.com/anvyxpoei29526/auditchess)"
+            ),
             "Accept": "application/json",
         },
     )
 
     try:
-        with urlopen(request, timeout=25) as response:
-            raw = response.read(30_000_001)
+        raw = None
+        for attempt in range(2):
+            try:
+                # Die Sperre umfaßt Anfrage UND Lesen der Antwort. Damit können
+                # auch zwei gleichzeitig gestartete Imports Chess.com nicht
+                # parallel mit PubAPI-Anfragen belasten.
+                with _CHESSCOM_API_LOCK:
+                    with urlopen(request, timeout=25) as response:
+                        raw = response.read(30_000_001)
+                break
+            except HTTPError as exc:
+                if exc.code == 429 and attempt == 0:
+                    retry_after = (exc.headers or {}).get("Retry-After")
+                    try:
+                        wait_seconds = int(float(retry_after))
+                    except (TypeError, ValueError):
+                        wait_seconds = 2
+
+                    # Nicht unbegrenzt einen Web-Request blockieren. Bei
+                    # längeren Vorgaben meldet der zweite Versuch den 429.
+                    time.sleep(max(1, min(30, wait_seconds)))
+                    continue
+                raise
+
+        if raw is None:
+            raise HTTPException(
+                status_code=502,
+                detail="Chess.com lieferte keine Antwort auf die Archivabfrage.",
+            )
 
         if len(raw) > 30_000_000:
             raise HTTPException(
@@ -802,11 +837,18 @@ def fetch_chesscom_json(url: str) -> dict:
             ) from exc
 
         if exc.code == 429:
+            retry_after = (exc.headers or {}).get("Retry-After")
+            suffix = (
+                f" Chess.com empfiehlt eine Wartezeit von {retry_after} Sekunden."
+                if retry_after and str(retry_after).isdigit()
+                else ""
+            )
             raise HTTPException(
                 status_code=429,
                 detail=(
                     "Chess.com hat die Anfragen vorübergehend begrenzt. "
-                    "Bitte später erneut versuchen."
+                    "Der Abruf wurde bereits einmal wiederholt."
+                    f"{suffix} Bitte später erneut versuchen."
                 ),
             ) from exc
 
@@ -1475,7 +1517,13 @@ def refresh_chesscom_games(
             "duplicate_count": 0,
             "rejected_games": [],
             "games": [],
-            "message": "Keine neuen Partien gefunden.",
+            "message": (
+                "Im derzeit gelieferten Chess.com-Archiv sind keine neuen "
+                "Partien sichtbar. Die öffentliche Chess.com-API erneuert "
+                "Archivdaten höchstens alle 12 Stunden; neue Partien können "
+                "daher noch fehlen. Bitte später erneut aktualisieren oder "
+                "die Partie bis dahin als PGN importieren."
+            ),
         }
 
     imported, rejected, started, duplicates = store_chesscom_games(
