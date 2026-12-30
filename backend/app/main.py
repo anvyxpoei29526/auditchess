@@ -6,7 +6,7 @@ import time
 from collections import OrderedDict
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
@@ -899,12 +899,16 @@ def archive_month(archive_url: str) -> str | None:
 def fetch_recent_chesscom_games(
     username: str,
     count: int,
+    known_external_ids: set[str] | None = None,
 ) -> list[dict]:
     archives = fetch_chesscom_archives(username)
     found = []
+    seen_ids = set()
+    known_ids = known_external_ids or set()
 
-    # Die Archive werden vom jüngsten Monat rückwärts abgefragt.
-    # Es werden nur so viele Monate geladen, wie für X Partien nötig sind.
+    # Vom jüngsten Monat rückwärts so lange suchen, bis X bislang unbekannte
+    # Partien gefunden sind. Bereits importierte Partien verbrauchen das Limit
+    # nicht und blockieren dadurch keine älteren, noch fehlenden Partien.
     for archive_url in reversed(archives):
         try:
             archive_data = fetch_chesscom_json(archive_url)
@@ -914,13 +918,22 @@ def fetch_recent_chesscom_games(
             raise
 
         games = archive_data.get("games", [])
+        if not isinstance(games, list):
+            continue
 
-        if isinstance(games, list):
-            found.extend(
-                game
-                for game in games
-                if isinstance(game, dict) and game.get("pgn")
-            )
+        for game in games:
+            if not isinstance(game, dict) or not game.get("pgn"):
+                continue
+
+            external_id = str(game.get("uuid") or game.get("url") or "")
+            if not external_id:
+                continue
+
+            if external_id in known_ids or external_id in seen_ids:
+                continue
+
+            seen_ids.add(external_id)
+            found.append(game)
 
         if len(found) >= count:
             break
@@ -939,20 +952,26 @@ def fetch_new_chesscom_games(
     known_external_ids: set[str],
 ) -> list[dict]:
     archives = fetch_chesscom_archives(username)
-    last_month = datetime.fromtimestamp(
+    last_month_date = datetime.fromtimestamp(
         last_end_time,
         timezone.utc,
+    ).replace(day=1)
+    # Einen zusätzlichen Vormonat prüfen: Chess.com kann eine Partie erst
+    # mit Verzögerung im Monatsarchiv veröffentlichen. Die externe ID schützt
+    # bereits bekannte Partien vor einem erneuten Import.
+    previous_month = (
+        last_month_date - timedelta(days=1)
     ).strftime("%Y/%m")
 
     found = []
     seen_ids = set()
 
-    # Nur Monate ab dem Monat des letzten Imports werden abgefragt.
-    # Jede Anfrage erfolgt einzeln und nacheinander.
+    # Den jüngsten Monat, den Monat des letzten Imports und den Vormonat
+    # nacheinander prüfen, um verspätet sichtbare Archivpartien nachzuholen.
     for archive_url in reversed(archives):
         month = archive_month(archive_url)
 
-        if month is not None and month < last_month:
+        if month is not None and month < previous_month:
             break
 
         try:
@@ -983,9 +1002,9 @@ def fetch_new_chesscom_games(
             if not external_id:
                 continue
 
-            if end_time < last_end_time:
-                continue
-
+            # Die externe ID ist der maßgebliche Deduplizierungsschlüssel.
+            # Eine Zeit-Wasserstandsgrenze würde verspätet veröffentlichte
+            # ältere Partien dauerhaft übergehen.
             if external_id in known_external_ids or external_id in seen_ids:
                 continue
 
@@ -1377,9 +1396,21 @@ def import_chesscom_games(
 ):
     username = normalize_chesscom_username(request.username)
 
+    known_rows = (
+        db.query(Game.external_id)
+        .filter(
+            Game.source == "chess.com",
+            func.lower(Game.source_username) == username,
+            Game.external_id.isnot(None),
+        )
+        .all()
+    )
+    known_external_ids = {row[0] for row in known_rows if row[0]}
+
     remote_games = fetch_recent_chesscom_games(
         username,
         request.count,
+        known_external_ids,
     )
 
     if not remote_games:
