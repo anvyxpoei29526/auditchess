@@ -1664,8 +1664,9 @@ def get_games(
         )
 
     games = games_query.all()
+    # Keine feste Obergrenze: Die Oberfläche lädt weitere Einträge aus dieser
+    # vollständigen Liste nach und muß auch ältere Partien auffinden können.
     games.sort(key=_game_chronology_timestamp, reverse=True)
-    games = games[:100]
 
     accuracy_by_game = game_accuracy_fields(
         db,
