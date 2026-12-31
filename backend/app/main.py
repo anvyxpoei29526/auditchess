@@ -952,28 +952,15 @@ def fetch_new_chesscom_games(
     known_external_ids: set[str],
 ) -> list[dict]:
     archives = fetch_chesscom_archives(username)
-    last_month_date = datetime.fromtimestamp(
-        last_end_time,
-        timezone.utc,
-    ).replace(day=1)
-    # Einen zusätzlichen Vormonat prüfen: Chess.com kann eine Partie erst
-    # mit Verzögerung im Monatsarchiv veröffentlichen. Die externe ID schützt
-    # bereits bekannte Partien vor einem erneuten Import.
-    previous_month = (
-        last_month_date - timedelta(days=1)
-    ).strftime("%Y/%m")
-
     found = []
     seen_ids = set()
 
-    # Den jüngsten Monat, den Monat des letzten Imports und den Vormonat
-    # nacheinander prüfen, um verspätet sichtbare Archivpartien nachzuholen.
+    # Vollständiger Abgleich aller von Chess.com gelieferten Archivmonate.
+    # Eine reine Rückschau bis zum Vormonat übersieht Partien aus älteren
+    # Monaten, wenn die Synchronisierung erst später eingerichtet wurde
+    # oder ein früherer Abruf einzelne Archive nicht vollständig erfaßt hat.
+    # Bereits bekannte externe IDs werden weiterhin zuverlässig ausgelassen.
     for archive_url in reversed(archives):
-        month = archive_month(archive_url)
-
-        if month is not None and month < previous_month:
-            break
-
         try:
             archive_data = fetch_chesscom_json(archive_url)
         except HTTPException as exc:
@@ -991,7 +978,7 @@ def fetch_new_chesscom_games(
                 continue
 
             try:
-                end_time = int(game.get("end_time") or 0)
+                int(game.get("end_time") or 0)
             except (TypeError, ValueError):
                 continue
 
@@ -1002,9 +989,6 @@ def fetch_new_chesscom_games(
             if not external_id:
                 continue
 
-            # Die externe ID ist der maßgebliche Deduplizierungsschlüssel.
-            # Eine Zeit-Wasserstandsgrenze würde verspätet veröffentlichte
-            # ältere Partien dauerhaft übergehen.
             if external_id in known_external_ids or external_id in seen_ids:
                 continue
 
@@ -1017,7 +1001,6 @@ def fetch_new_chesscom_games(
     )
 
     return found
-
 
 def store_chesscom_games(
     username: str,
