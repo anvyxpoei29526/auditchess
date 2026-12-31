@@ -1144,6 +1144,23 @@ export default function Home() {
     return data;
   }, []);
 
+  // Die Partienliste wird während laufender Aufträge selbständig erneuert.
+  // Ohne diese Abfrage blieb der Listenstatus bis zum manuellen Aktualisieren
+  // auf dem alten Wert "In Warteschlange" stehen.
+  useEffect(() => {
+    if (!games.some((game) => game.status === "queued" || game.status === "running")) {
+      return;
+    }
+
+    const timer = window.setInterval(() => {
+      void refreshGames().catch((error) => {
+        console.error("Laufende Partien konnten nicht aktualisiert werden:", error);
+      });
+    }, 2500);
+
+    return () => window.clearInterval(timer);
+  }, [games, refreshGames]);
+
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const requestedGameId = Number(params.get("game_id"));
@@ -2800,6 +2817,35 @@ export default function Home() {
                     <div className="mt-1 text-xs text-slate-400">
                       {game.result} · {gameResultLabel(game.result)} · {game.game_date ?? "Kein Datum"}
                     </div>
+                    {(game.status === "queued" || game.status === "running") && (
+                      <div className="mt-2">
+                        <div className="flex items-center justify-between gap-2 text-[10px] text-slate-400">
+                          <span>
+                            {game.status === "running"
+                              ? "Analysefortschritt"
+                              : "Wartet auf Worker"}
+                          </span>
+                          <span className="tabular-nums">
+                            {game.progress_plies} / {game.total_plies} Halbzüge
+                          </span>
+                        </div>
+                        <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-800">
+                          <div
+                            className="h-full rounded-full bg-emerald-500 transition-all"
+                            style={{
+                              width: `${game.total_plies > 0
+                                ? Math.min(100, (game.progress_plies / game.total_plies) * 100)
+                                : 0}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    )}
+                    {game.status === "failed" && game.analysis_error && (
+                      <p className="mt-2 line-clamp-2 text-[10px] text-red-300">
+                        {game.analysis_error}
+                      </p>
+                    )}
                     {(terminationLabel(game.termination) || (game.result !== "*" ? "Endgrund nicht in PGN enthalten" : null)) && (
                       <div className="mt-1 text-[11px] font-medium text-amber-300">
                         Partieende: {terminationLabel(game.termination) ?? "Endgrund nicht in PGN enthalten"}
