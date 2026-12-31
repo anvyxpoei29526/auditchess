@@ -952,15 +952,22 @@ def fetch_new_chesscom_games(
     known_external_ids: set[str],
 ) -> list[dict]:
     archives = fetch_chesscom_archives(username)
+    last_month = datetime.fromtimestamp(
+        last_end_time,
+        timezone.utc,
+    ).strftime("%Y/%m")
+
     found = []
     seen_ids = set()
 
-    # Vollständiger Abgleich aller von Chess.com gelieferten Archivmonate.
-    # Eine reine Rückschau bis zum Vormonat übersieht Partien aus älteren
-    # Monaten, wenn die Synchronisierung erst später eingerichtet wurde
-    # oder ein früherer Abruf einzelne Archive nicht vollständig erfaßt hat.
-    # Bereits bekannte externe IDs werden weiterhin zuverlässig ausgelassen.
+    # Nur den Monat der zuletzt importierten Partie und neuere Monate prüfen.
+    # Der Zeitstempel grenzt den Refresh auf seit dem letzten Import gespielte
+    # Partien ein; bekannte externe IDs schützen zusätzlich vor Duplikaten.
     for archive_url in reversed(archives):
+        month = archive_month(archive_url)
+        if month is not None and month < last_month:
+            break
+
         try:
             archive_data = fetch_chesscom_json(archive_url)
         except HTTPException as exc:
@@ -969,7 +976,6 @@ def fetch_new_chesscom_games(
             raise
 
         games = archive_data.get("games", [])
-
         if not isinstance(games, list):
             continue
 
@@ -978,14 +984,17 @@ def fetch_new_chesscom_games(
                 continue
 
             try:
-                int(game.get("end_time") or 0)
+                end_time = int(game.get("end_time") or 0)
             except (TypeError, ValueError):
                 continue
 
-            external_id = str(
-                game.get("uuid") or game.get("url") or ""
-            )
+            # Gleiche Zeitstempel bleiben als Grenzfall zugelassen; bekannte
+            # IDs werden ausgeschlossen, so daß nur tatsächlich neue Partien
+            # zurückgegeben werden.
+            if end_time < last_end_time:
+                continue
 
+            external_id = str(game.get("uuid") or game.get("url") or "")
             if not external_id:
                 continue
 
@@ -999,7 +1008,6 @@ def fetch_new_chesscom_games(
         key=lambda item: int(item.get("end_time") or 0),
         reverse=True,
     )
-
     return found
 
 def store_chesscom_games(
