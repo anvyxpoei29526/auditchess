@@ -182,6 +182,16 @@ def analyze_game(
 
         game.status = "running"
         game.analysis_error = None
+        game.progress_plies = 0
+
+        # Den Beginn sofort festschreiben, bevor PGN-Aufbereitung oder
+        # Stockfish-Start Zeit beanspruchen. Sonst bleibt der gespeicherte
+        # Status bis zum ersten Fortschritts-Commit irreführend auf "queued".
+        db.commit()
+        print(
+            f"Analyseauftrag für Partie {game_id} gestartet "
+            f"(RQ-Auftrag {current_job_id or 'ohne ID'})."
+        )
 
         pgn_text = game.pgn_text
 
@@ -241,6 +251,11 @@ def analyze_game(
             nodes=nodes,
         )
 
+        print(
+            f"Starte Stockfish für Partie {game_id}: "
+            f"{len(moves)} Halbzüge, Modus {limit_mode}, "
+            f"MultiPV {multipv}."
+        )
         board = pgn_game.board()
 
         result_rows = []
@@ -609,10 +624,9 @@ def analyze_game(
                 # Fortschritt regelmäßig speichern.
                 current_progress = index + 1
 
-                if (
-                    current_progress % 5 == 0
-                    or current_progress == len(moves)
-                ):
+                # Nach jedem Halbzug speichern, damit auch lange Partien
+                # sichtbar und zeitnah Fortschritt melden.
+                if current_progress >= 1:
                     if current_job_id is not None:
                         current_game = (
                             db.query(Game)
@@ -637,6 +651,10 @@ def analyze_game(
 
                     game.progress_plies = current_progress
                     db.commit()
+                    print(
+                        f"Partie {game_id}: "
+                        f"{current_progress}/{len(moves)} Halbzüge analysiert."
+                    )
 
                 # Die bereits analysierte Stellung wird
                 # als Ausgangsbasis für den nächsten Zug verwendet.
