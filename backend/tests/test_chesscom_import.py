@@ -252,6 +252,49 @@ class ChessComUsernameTests(unittest.TestCase):
 
         self.assertEqual([game["uuid"] for game in games], ["late-game"])
 
+    def test_refresh_finds_missing_games_in_archives_older_than_previous_month(self):
+        archives = [
+            "https://api.chess.com/pub/player/example/games/2025/03",
+            "https://api.chess.com/pub/player/example/games/2026/10",
+            "https://api.chess.com/pub/player/example/games/2026/11",
+            "https://api.chess.com/pub/player/example/games/2026/12",
+        ]
+        archive_data = {
+            archives[3]: {"games": [
+                {"uuid": "known-new", "end_time": 1798716274, "pgn": "known"},
+            ]},
+            archives[2]: {"games": []},
+            archives[1]: {"games": [
+                {"uuid": "known-nov", "end_time": 1793540273, "pgn": "known"},
+            ]},
+            archives[0]: {"games": [
+                {
+                    "uuid": "missing-old",
+                    "end_time": int(
+                        datetime(2025, 3, 12, tzinfo=timezone.utc).timestamp()
+                    ),
+                    "pgn": "older missing game",
+                },
+            ]},
+        }
+
+        with (
+            patch("app.main.fetch_chesscom_archives", return_value=archives),
+            patch(
+                "app.main.fetch_chesscom_json",
+                side_effect=lambda url: archive_data[url],
+            ) as fetch_json,
+        ):
+            games = fetch_new_chesscom_games(
+                "example",
+                1798716274,
+                {"known-new", "known-nov"},
+            )
+
+        self.assertEqual([game["uuid"] for game in games], ["missing-old"])
+        self.assertEqual(fetch_json.call_count, len(archives))
+
+
     def test_player_name_variants_cover_magnus_carlsen_pgn_headers(self):
         self.assertEqual(
             chesscom_player_name_variants("magnuscarlsen"),
