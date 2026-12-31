@@ -215,7 +215,7 @@ class ChessComUsernameTests(unittest.TestCase):
             {"new-1", "new-2"},
         )
 
-    def test_refresh_finds_late_published_game_from_previous_archive_month(self):
+    def test_refresh_does_not_scan_previous_month_for_late_published_games(self):
         archives = [
             "https://api.chess.com/pub/player/example/games/2026/10",
             "https://api.chess.com/pub/player/example/games/2026/11",
@@ -242,7 +242,7 @@ class ChessComUsernameTests(unittest.TestCase):
             patch(
                 "app.main.fetch_chesscom_json",
                 side_effect=lambda url: archive_data[url],
-            ),
+            ) as fetch_json,
         ):
             games = fetch_new_chesscom_games(
                 "example",
@@ -250,32 +250,58 @@ class ChessComUsernameTests(unittest.TestCase):
                 set(),
             )
 
-        self.assertEqual([game["uuid"] for game in games], ["late-game"])
+        self.assertEqual(games, [])
+        self.assertEqual(
+            [call.args[0] for call in fetch_json.call_args_list],
+            [archives[2], archives[1]],
+        )
 
-    def test_refresh_finds_missing_games_in_archives_older_than_previous_month(self):
+
+    def test_refresh_only_imports_unknown_games_newer_than_watermark(self):
         archives = [
             "https://api.chess.com/pub/player/example/games/2025/03",
             "https://api.chess.com/pub/player/example/games/2026/10",
             "https://api.chess.com/pub/player/example/games/2026/11",
             "https://api.chess.com/pub/player/example/games/2026/12",
         ]
+        watermark = int(
+            datetime(2026, 11, 15, tzinfo=timezone.utc).timestamp()
+        )
         archive_data = {
             archives[3]: {"games": [
-                {"uuid": "known-new", "end_time": 1798716274, "pgn": "known"},
-            ]},
-            archives[2]: {"games": []},
-            archives[1]: {"games": [
-                {"uuid": "known-nov", "end_time": 1793540273, "pgn": "known"},
-            ]},
-            archives[0]: {"games": [
                 {
-                    "uuid": "missing-old",
-                    "end_time": int(
-                        datetime(2025, 3, 12, tzinfo=timezone.utc).timestamp()
-                    ),
-                    "pgn": "older missing game",
+                    "uuid": "new-december",
+                    "end_time": watermark + 86400,
+                    "pgn": "new",
+                },
+                {
+                    "uuid": "already-known",
+                    "end_time": watermark + 90000,
+                    "pgn": "known",
                 },
             ]},
+            archives[2]: {"games": [
+                {
+                    "uuid": "before-watermark",
+                    "end_time": watermark - 86400,
+                    "pgn": "old",
+                },
+                {
+                    "uuid": "new-november",
+                    "end_time": watermark + 3600,
+                    "pgn": "new",
+                },
+            ]},
+            archives[1]: {"games": [
+                {
+                    "uuid": "older-october",
+                    "end_time": int(
+                        datetime(2026, 10, 28, tzinfo=timezone.utc).timestamp()
+                    ),
+                    "pgn": "old",
+                },
+            ]},
+            archives[0]: {"games": []},
         }
 
         with (
@@ -287,12 +313,18 @@ class ChessComUsernameTests(unittest.TestCase):
         ):
             games = fetch_new_chesscom_games(
                 "example",
-                1798716274,
-                {"known-new", "known-nov"},
+                watermark,
+                {"already-known"},
             )
 
-        self.assertEqual([game["uuid"] for game in games], ["missing-old"])
-        self.assertEqual(fetch_json.call_count, len(archives))
+        self.assertEqual(
+            {game["uuid"] for game in games},
+            {"new-december", "new-november"},
+        )
+        self.assertEqual(
+            [call.args[0] for call in fetch_json.call_args_list],
+            [archives[3], archives[2]],
+        )
 
 
     def test_player_name_variants_cover_magnus_carlsen_pgn_headers(self):
