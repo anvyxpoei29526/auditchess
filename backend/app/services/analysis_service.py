@@ -184,12 +184,22 @@ def analyze_game(
         game.analysis_error = None
         game.progress_plies = 0
 
+        game_label = (
+            f"{game.white or 'Weiß unbekannt'} – "
+            f"{game.black or 'Schwarz unbekannt'} | "
+            f"{game.game_date or 'Datum unbekannt'}"
+        )
+        if game.source:
+            game_label += f" | Quelle: {game.source}"
+        if game.source_username:
+            game_label += f" | Konto: {game.source_username}"
+
         # Den Beginn sofort festschreiben, bevor PGN-Aufbereitung oder
         # Stockfish-Start Zeit beanspruchen. Sonst bleibt der gespeicherte
         # Status bis zum ersten Fortschritts-Commit irreführend auf "queued".
         db.commit()
         print(
-            f"Analyseauftrag für Partie {game_id} gestartet "
+            f"Analyseauftrag für Partie {game_id} ({game_label}) gestartet "
             f"(RQ-Auftrag {current_job_id or 'ohne ID'})."
         )
 
@@ -252,7 +262,7 @@ def analyze_game(
         )
 
         print(
-            f"Starte Stockfish für Partie {game_id}: "
+            f"Starte Stockfish für Partie {game_id} ({game_label}): "
             f"{len(moves)} Halbzüge, Modus {limit_mode}, "
             f"MultiPV {multipv}."
         )
@@ -652,7 +662,7 @@ def analyze_game(
                     game.progress_plies = current_progress
                     db.commit()
                     print(
-                        f"Partie {game_id}: "
+                        f"Partie {game_id} ({game_label}): "
                         f"{current_progress}/{len(moves)} Halbzüge analysiert."
                     )
 
@@ -730,7 +740,7 @@ def analyze_game(
         db.commit()
 
         print(
-            f"Partie {game_id} erfolgreich analysiert. "
+            f"Partie {game_id} ({game_label}) erfolgreich analysiert. "
             f"{len(result_rows)} Halbzüge."
         )
 
