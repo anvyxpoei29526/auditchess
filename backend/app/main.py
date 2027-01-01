@@ -959,10 +959,23 @@ def fetch_new_chesscom_games(
 
     found = []
     seen_ids = set()
+    scanned_archives = 0
 
     # Nur den Monat der zuletzt importierten Partie und neuere Monate prüfen.
-    # Der Zeitstempel grenzt den Refresh auf seit dem letzten Import gespielte
-    # Partien ein; bekannte externe IDs schützen zusätzlich vor Duplikaten.
+    # Innerhalb dieser begrenzten Auswahl entscheidet allein die externe
+    # Chess.com-ID über Duplikate: Ein Archiv kann Partien verspätet oder in
+    # anderer Reihenfolge sichtbar machen, so daß end_time nicht als harte
+    # Importgrenze taugt.
+    last_time_text = datetime.fromtimestamp(
+        last_end_time,
+        timezone.utc,
+    ).isoformat()
+    print(
+        f"Chess.com-Aktualisierung für @{username}: letzter Import "
+        f"{last_time_text}; prüfe Archive ab {last_month}.",
+        flush=True,
+    )
+
     for archive_url in reversed(archives):
         month = archive_month(archive_url)
         if month is not None and month < last_month:
@@ -975,23 +988,18 @@ def fetch_new_chesscom_games(
                 continue
             raise
 
+        scanned_archives += 1
         games = archive_data.get("games", [])
         if not isinstance(games, list):
+            print(
+                f"Chess.com-Archiv {month or archive_url}: ungültige Partienliste.",
+                flush=True,
+            )
             continue
 
+        archive_new_count = 0
         for game in games:
             if not isinstance(game, dict) or not game.get("pgn"):
-                continue
-
-            try:
-                end_time = int(game.get("end_time") or 0)
-            except (TypeError, ValueError):
-                continue
-
-            # Gleiche Zeitstempel bleiben als Grenzfall zugelassen; bekannte
-            # IDs werden ausgeschlossen, so daß nur tatsächlich neue Partien
-            # zurückgegeben werden.
-            if end_time < last_end_time:
                 continue
 
             external_id = str(game.get("uuid") or game.get("url") or "")
@@ -1003,10 +1011,22 @@ def fetch_new_chesscom_games(
 
             seen_ids.add(external_id)
             found.append(game)
+            archive_new_count += 1
+
+        print(
+            f"Chess.com-Archiv {month or archive_url}: "
+            f"{len(games)} Einträge, {archive_new_count} unbekannte PGN-Partien.",
+            flush=True,
+        )
 
     found.sort(
         key=lambda item: int(item.get("end_time") or 0),
         reverse=True,
+    )
+    print(
+        f"Chess.com-Aktualisierung für @{username}: "
+        f"{scanned_archives} Archive geprüft, {len(found)} neue Kandidaten.",
+        flush=True,
     )
     return found
 
