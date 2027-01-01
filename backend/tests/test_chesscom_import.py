@@ -257,7 +257,7 @@ class ChessComUsernameTests(unittest.TestCase):
         )
 
 
-    def test_refresh_only_imports_unknown_games_newer_than_watermark(self):
+    def test_refresh_uses_ids_not_timestamp_within_last_scanned_month(self):
         archives = [
             "https://api.chess.com/pub/player/example/games/2025/03",
             "https://api.chess.com/pub/player/example/games/2026/10",
@@ -282,9 +282,9 @@ class ChessComUsernameTests(unittest.TestCase):
             ]},
             archives[2]: {"games": [
                 {
-                    "uuid": "before-watermark",
+                    "uuid": "newly-visible-before-watermark",
                     "end_time": watermark - 86400,
-                    "pgn": "old",
+                    "pgn": "newly published in the latest scanned month",
                 },
                 {
                     "uuid": "new-november",
@@ -319,8 +319,14 @@ class ChessComUsernameTests(unittest.TestCase):
 
         self.assertEqual(
             {game["uuid"] for game in games},
-            {"new-december", "new-november"},
+            {
+                "new-december",
+                "newly-visible-before-watermark",
+                "new-november",
+            },
         )
+        # Es werden weiterhin nur der letzte Importmonat und neuere Monate
+        # geprüft; ältere Archive bleiben vom normalen Refresh ausgeschlossen.
         self.assertEqual(
             [call.args[0] for call in fetch_json.call_args_list],
             [archives[3], archives[2]],
